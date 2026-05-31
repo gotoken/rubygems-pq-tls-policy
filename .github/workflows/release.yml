@@ -25,10 +25,18 @@ jobs:
       - name: Set up Ruby
         uses: ruby/setup-ruby@v1
         with:
-          bundler-cache: true
           ruby-version: ruby
 
-      - uses: rubygems/release-gem@v1
+      - name: Configure trusted publishing credentials
+        uses: rubygems/configure-rubygems-credentials@v2.0.0
+
+      - name: Build gem
+        run: |
+          mkdir -p pkg
+          gem build rubygems-pq-tls-policy.gemspec --output "pkg/rubygems-pq-tls-policy-${GITHUB_REF_NAME#v}.gem"
+
+      - name: Push gem
+        run: gem push "pkg/rubygems-pq-tls-policy-${GITHUB_REF_NAME#v}.gem"
 
       - name: Create GitHub release
         env:
