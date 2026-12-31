@@ -26,6 +26,20 @@ module CoverageScenarios
   SOURCE = "https://gems.test"
   VIOLATION = /policy violation/i.freeze
   REFUSAL = /unsupported|not supported|not covered|cannot be enforced|refus|policy violation/i.freeze
+  # --entry values that run Bundler through the gem's launcher.
+  LAUNCHERS = %w[pq-bundle binstub].freeze
+  # A line this gem printed.
+  OURS = /\[rubygems:tls\]|pq-bundle:|pq-bundle binstub|PqTlsPolicy/.freeze
+  NOTICE = "[rubygems:tls] pq-bundle: no TLS policy is configured; running Bundler without one."
+  # What a client says when an older Bundler fetches metadata outside the hook.
+  OLD_BUNDLER_WARNING = {
+    launcher: "[rubygems:tls] warning: Bundler 2.4.22 fetches gem metadata outside this policy " \
+      "(Bundler 2.5.0 or newer on RubyGems 3.5 or newer is needed); its metadata connections are not reported.",
+    plugin: "[rubygems:tls] warning: Bundler metadata requests are not covered by " \
+      "this policy with this RubyGems/Bundler version."
+  }.freeze
+  # The only handshake that may go unreported then: [SNI, requests on it].
+  OLD_BUNDLER_GAP = [["gems.test", ["/versions", "/info/pqfix_base"]]].freeze
 
   # noncompliant: listeners that offer only the classic group in that variant.
   POLICY_ENV = "RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY"
@@ -43,17 +57,19 @@ module CoverageScenarios
   # cert: the scenario is about certificate signatures: :required or :observe.
   # offline: no connection may be made. reuse: connections must be reused.
   # unrelated: listeners for the application's own traffic. secret: a password
-  # that must not show up in any output.
+  # that must not show up in any output. via: the command the client runs
+  # (:bundle, :gem or :ruby); --entry only replaces :bundle. old_bundler_gap:
+  # the handshakes an older Bundler leaves unreported when only observing.
   Scenario = Struct.new(:name, :variants, :listeners, :noncompliant, :succeeded, :cert, :offline, :reuse,
-    :unrelated, :secret, :run, keyword_init: true)
+    :unrelated, :secret, :via, :old_bundler_gap, :run, keyword_init: true)
   EXIT_ZERO = ->(statuses, _output) { statuses.all?(&:zero?) }
   # `bundle outdated` exits 1 when it finds something.
   OUTDATED = ->(statuses, output) { statuses == [1] && output.match?(/pqfix_multi\s+1\.0\.0\s+2\.0\.0/) }
 
   def self.define(name, noncompliant: ["gems.test"], variants: %w[compliant noncompliant], listeners: {},
-    succeeded: EXIT_ZERO, **traits, &run)
+    succeeded: EXIT_ZERO, via: :bundle, **traits, &run)
     (@scenarios ||= {})[name] = Scenario.new(name: name, variants: variants, listeners: listeners,
-      noncompliant: noncompliant, succeeded: succeeded, run: run, **traits)
+      noncompliant: noncompliant, succeeded: succeeded, via: via, run: run, **traits)
   end
 
   class << self
@@ -62,7 +78,7 @@ module CoverageScenarios
 
   # One run of one scenario: its directory, environment and command results.
   class Context
-    attr_reader :dir, :app, :env, :repo, :output, :statuses, :options, :report_times, :started
+    attr_reader :dir, :app, :env, :repo, :output, :statuses, :options, :report_times, :started, :commands
 
     def initialize(dir, repo, env, options)
       @dir = dir
@@ -72,6 +88,7 @@ module CoverageScenarios
       @app = "#{dir}/app"
       @output = "#{dir}/client.log"
       @statuses = []
+      @commands = []
       @report_times = []
       FileUtils.mkdir_p(@app)
       File.write(@output, "")
@@ -98,16 +115,30 @@ module CoverageScenarios
     end
 
     def bundle(*args)
-      command(options[:entry], args)
+      @commands << :bundle
+      command(@entry || options[:entry], args)
     end
 
     def gem(*args)
+      @commands << :gem
       command(options[:gem_entry], args)
     end
 
     def ruby_script(source)
       File.write("#{app}/app.rb", source)
+      @commands << :ruby
       command(options[:ruby_entry], ["app.rb"])
+    end
+
+    # Writes a binstub with the installed gem, into a path with a space.
+    def use_binstub
+      bin = "#{dir}/pq bin"
+      FileUtils.mkdir_p(bin)
+      ok = system(env.reject { |k, _| k.start_with?("RUBYGEMS_GEM") || k == "RUBYOPT" },
+        "pq-bundle-binstub", bin, out: "#{dir}/binstub.log", err: [:child, :out], unsetenv_others: true)
+      raise "binstub generation failed: #{File.read("#{dir}/binstub.log")}" unless ok
+
+      @entry = Shellwords.escape("#{bin}/bundle")
     end
 
     def command(entry, args)
@@ -196,9 +227,11 @@ module CoverageScenarios
 
   define("version-switch", noncompliant: HOSTS.keys) { |c| locked_to(c, "4.1.3") }
 
-  define("old-bundler-lockfile", noncompliant: HOSTS.keys) { |c| locked_to(c, "2.4.22") }
+  define("old-bundler-lockfile", noncompliant: HOSTS.keys, old_bundler_gap: OLD_BUNDLER_GAP) do |c|
+    locked_to(c, "2.4.22")
+  end
 
-  define("old-bundler-installed", noncompliant: HOSTS.keys) do |c|
+  define("old-bundler-installed", noncompliant: HOSTS.keys, old_bundler_gap: OLD_BUNDLER_GAP) do |c|
     c.install_local("bundler-2.4.22")
     locked_to(c, "2.4.22")
   end
@@ -252,11 +285,11 @@ module CoverageScenarios
     c.bundle("install")
   end
 
-  define("gem-install") do |c|
+  define("gem-install", via: :gem) do |c|
     c.gem("install", "pqfix_app", "--clear-sources", "--source", SOURCE, "--no-document")
   end
 
-  define("gem-push") do |c|
+  define("gem-push", via: :gem) do |c|
     c.env["GEM_HOST_API_KEY"] = "fixture-key"
     c.gem("push", "#{c.repo}/gems/pqfix_base-1.0.0.gem", "--host", SOURCE)
   end
@@ -289,16 +322,26 @@ module CoverageScenarios
       results = selected.flat_map do |scenario|
         name = scenario.name
         (scenario.variants & options[:variants]).map do |variant|
-          result = run_one(scenario, variant, "#{work}/#{name}-#{variant}", repo, certs, options)
+          result = if LAUNCHERS.include?(options[:entry]) && scenario.via != :bundle
+            not_applicable(scenario, variant, options)
+          else
+            run_one(scenario, variant, "#{work}/#{name}-#{variant}", repo, certs, options)
+          end
           puts JSON.generate(result)
           $stdout.flush
           warn table_line(result)
           result
         end
       end
-      warn "#{results.count { |r| r['pass'] }}/#{results.size} passed (entry: #{options[:entry]})"
-      results.all? { |r| r["pass"] } ? 0 : 1
+      counts = results.group_by { |r| r["status"] }.map { |status, list| "#{list.size} #{status}" }
+      warn "#{counts.join(', ')} of #{results.size} (entry: #{options[:entry]})"
+      results.none? { |r| r["status"] == "fail" } ? 0 : 1
     end
+  end
+
+  def self.not_applicable(scenario, variant, options)
+    { "scenario" => scenario.name, "variant" => variant, "policy" => options[:policy], "status" => "n/a",
+      "outcome" => "does not use this entry (runs `#{scenario.via}`)" }
   end
 
   def self.parse(argv)
@@ -306,7 +349,7 @@ module CoverageScenarios
       cert: "EC", timeout: 90, skip: [], preload: nil, policy_gem: nil, work: nil, verbose: false }
     OptionParser.new do |o|
       o.banner = "usage: test/coverage/run [options] [SCENARIO...|all]"
-      o.on("--entry CMD", "replaces `bundle`") { |v| options[:entry] = v }
+      o.on("--entry CMD", "replaces `bundle`; `binstub` writes and runs one") { |v| options[:entry] = v }
       o.on("--gem-entry CMD", "replaces `gem`") { |v| options[:gem_entry] = v }
       o.on("--ruby-entry CMD", "replaces `ruby` in embedded scenarios") { |v| options[:ruby_entry] = v }
       o.on("--timeline", "preload probe.rb and add an event timeline") { options[:timeline] = true }
@@ -341,12 +384,14 @@ module CoverageScenarios
     server = start_server(dir, log, repo, certs, scenario, noncompliant)
     context = Context.new(dir, repo, client_env(dir, certs, scenario, options), options)
     install_policy_gem(context, options[:policy_gem]) if options[:policy_gem]
+    context.use_binstub if options[:entry] == "binstub" && scenario.via == :bundle
     scenario.run.call(context)
     stop(server)
     server = nil
     judge(scenario, variant, noncompliant, context, log, options).merge("seconds" => (Time.now - started).round(1))
   rescue StandardError => e
-    { "scenario" => scenario.name, "variant" => variant, "pass" => false, "error" => "#{e.class}: #{e.message}" }
+    { "scenario" => scenario.name, "variant" => variant, "pass" => false, "status" => "fail",
+      "error" => "#{e.class}: #{e.message}" }
   ensure
     stop(server) if server
   end
@@ -440,23 +485,54 @@ module CoverageScenarios
       outcome = succeeded ? "succeeded" : "failed"
       checks["succeeded"] = succeeded
     end
-    checks["silent"] = !output.include?("[rubygems:tls]") if mode == "none"
+    checks["messages"] = our_lines(output) == expected_lines(context, options) if mode == "none"
+    checks["declared_command"] = context.commands.uniq == [scenario.via]
     traits_checks(scenario, variant, server_log, output, context, comparison, checks)
     if !scenario.offline && comparison["handshakes"].zero? && comparison["failed_handshakes"].zero? && outcome != "refused"
       checks["server_contacted"] = false
     end
     pass = checks.values.all?
-    if !pass && options[:verbose]
+    known_gap = !pass && known_gap?(scenario, mode, checks, comparison, output, context, options)
+    outcome = "ran with unreported metadata" if known_gap
+    status = if pass
+      "pass"
+    else
+      known_gap ? "known gap" : "fail"
+    end
+    if status == "fail" && options[:verbose]
       warn output.lines.last(30).join
       warn CoverageCompare.summary(comparison)
     end
-    result = { "scenario" => scenario.name, "variant" => variant, "policy" => mode, "pass" => pass,
+    result = { "scenario" => scenario.name, "variant" => variant, "policy" => mode, "status" => status, "pass" => pass,
       "outcome" => outcome, "exit_statuses" => context.statuses, "checks" => checks, "compare" => comparison }
     if options[:timeline]
       result["timeline"] = CoverageTimeline.build(context.started, "#{context.dir}/probe.log", log,
         context.report_times)
     end
     result
+  end
+
+  def self.our_lines(output)
+    output.lines.reject { |line| line.start_with?("$ ") }.grep(OURS).map(&:chomp)
+  end
+
+  # With no policy only pq-bundle says anything: its notice, once per command.
+  def self.expected_lines(context, options)
+    options[:entry] == "pq-bundle" ? [NOTICE] * context.commands.count(:bundle) : []
+  end
+
+  # An older Bundler observed, not enforced: the command succeeds, the client
+  # says once that metadata is not reported, and exactly the expected handshake
+  # has no report.
+  def self.known_gap?(scenario, mode, checks, comparison, output, context, options)
+    return false unless scenario.old_bundler_gap && %w[observe trace-cert].include?(mode)
+    return false unless context.statuses.all?(&:zero?) && checks.reject { |name, _| name == "compare" }.values.all?
+    return false unless comparison["unmatched_reports"].empty? && comparison["forbidden_requests"].empty?
+
+    warning = OLD_BUNDLER_WARNING[LAUNCHERS.include?(options[:entry]) ? :launcher : :plugin]
+    warnings = output.lines.grep(/\[rubygems:tls\] warning: Bundler /).map(&:chomp)
+    unreported = comparison["unreported_handshakes"].map { |h| [h["sni"], h["paths"]] }
+    warnings.size == 1 && warnings.first.end_with?(warning) && unreported == scenario.old_bundler_gap
   end
 
   def self.traits_checks(scenario, variant, server_log, output, context, comparison, checks)
@@ -486,10 +562,11 @@ module CoverageScenarios
 
   def self.table_line(result)
     c = result["compare"]
-    return "ERROR #{result['scenario']} #{result['variant']}: #{result['error']}" unless c
+    return "ERROR #{result['scenario']} #{result['variant']}: #{result['error']}" if result["error"]
+    return format("%-9s %-46s %-12s %s", "N/A", result["scenario"], result["variant"], result["outcome"]) unless c
 
-    format("%-4s %-46s %-12s %-9s hs=%d rep=%d unreported=%d extra=%d forbidden=%d exit=%s",
-      result["pass"] ? "PASS" : "FAIL", result["scenario"], result["variant"], result["outcome"],
+    format("%-9s %-46s %-12s %-9s hs=%d rep=%d unreported=%d extra=%d forbidden=%d exit=%s",
+      result["status"].upcase, result["scenario"], result["variant"], result["outcome"],
       c["handshakes"], c["reports"], c["unreported_handshakes"].size, c["unmatched_reports"].size,
       c["forbidden_requests"].size, result["exit_statuses"].join(","))
   end

@@ -5,7 +5,9 @@ the client's `[rubygems:tls]` trace with the server's records.
 
 ```sh
 script/coverage-docker --preload /work/lib/rubygems_plugin.rb          # all scenarios
-script/coverage-docker --entry pq-bundle --policy-gem /work/tmp/coverage/policy.gem install lock
+COVERAGE_RUN=test/coverage/launcher-run script/coverage-docker \
+  --entry pq-bundle --policy-gem /work/tmp/coverage/policy.gem install lock
+script/coverage-check binstub enforce                               # what CI runs
 ```
 
 The script downloads the Bundler gems once (`tmp/coverage/bundler-gems`, or
@@ -18,7 +20,9 @@ Build the gem for `--policy-gem` with
 
 ## Options
 
-`--entry CMD` replaces `bundle`, `--gem-entry CMD` replaces `gem`,
+`--entry CMD` replaces `bundle` (`--entry binstub` writes a binstub with the
+installed gem into a path containing a space and runs that),
+`--gem-entry CMD` replaces `gem`,
 `--ruby-entry CMD` replaces `ruby` in embedded scenarios, `--timeline` adds an
 event timeline, `--preload FILE`
 adds it to `RUBYOPT`, `--policy-gem FILE` installs the gem into the cold
@@ -29,6 +33,14 @@ Each scenario starts with an empty `HOME`, `GEM_HOME` and `BUNDLE_USER_HOME`.
 Standard output has one JSON result per scenario and variant; the table goes to
 standard error. The exit status is nonzero if any of them failed.
 
+The `status` of a result is one of:
+
+- `pass`
+- `fail`
+- `n/a`: with `--entry pq-bundle` or `binstub`, the scenario runs `ruby` or
+  `gem` and so does not go through that entry point. It is not run.
+- `known gap`: see below.
+
 ## Policy modes (`--policy`)
 
 | mode | client environment | expected |
@@ -36,7 +48,7 @@ standard error. The exit status is nonzero if any of them failed.
 | `enforce` (default) | `..._KEY_EXCHANGE_POLICY=pq_required`, trace on | see below |
 | `observe` | key exchange trace only | succeeds, also against classic servers; every handshake reported once |
 | `trace-cert` | certificate signature trace only | as `observe`, with certificate reports |
-| `none` | no policy variables | succeeds and prints nothing from `[rubygems:tls]` |
+| `none` | no policy variables | succeeds and prints nothing of this gem's; `pq-bundle` prints exactly its one-line notice per command |
 
 `cert-required` and `cert-observe` run only under `enforce`; they set the
 certificate policy themselves. Their compliant server has an ML-DSA-44
@@ -52,6 +64,14 @@ certificate, the noncompliant one an EC certificate.
   violation.
 - `old-bundler-*`: either covered as above, or refused with a message and no
   unreported handshake.
+
+## Known gap
+
+Bundler older than 2.5.0 fetches metadata outside the check. Under `observe`
+and `trace-cert`, an `old-bundler-*` run is a `known gap` only if the command
+succeeds, the client warns once that this metadata is not covered, the single
+unreported handshake is the one to `gems.test` carrying `/versions` and
+`/info/pqfix_base`, and every other check holds. Anything else fails.
 
 ## Embedded and control scenarios
 
@@ -85,14 +105,22 @@ counts; the result's `matching` field says which was used.
 
 ## Recorded results
 
-`script/coverage-matrix` runs the scenarios in every policy mode with stock
-`bundle`, installed plugin auto-loading and `RUBYOPT` preload, and writes
-summaries to `results/`. The credential scenarios are run separately. The
-`observe` and `trace-cert` runs in the recorded baseline fail because that
+`script/coverage-matrix` runs the scenarios in every policy mode with installed
+plugin auto-loading, `RUBYOPT` preload, `pq-bundle` and the binstub, and writes
+[results/matrix.md](results/matrix.md). Its stock `bundle` column comes from the
+earlier [results/baseline.md](results/baseline.md), kept as recorded before the
+launcher existed. The credential scenarios are run separately. The
+`observe` and `trace-cert` runs in that baseline fail because that
 revision of `lib/` installs no hook when only a trace variable is set
 ([#27](https://github.com/gotoken/rubygems-pq-tls-policy/issues/27)). The
 `inline` report gap comes from `bundler/inline` installing in a forked process
 with `$VERBOSE = nil`, which silences `Kernel#warn`.
+
+## In CI
+
+`script/coverage-check ENTRY enforce|observe` runs `pq-bundle` or `binstub` on
+stock `ruby:4.1.0-trixie` and requires every scenario in its list to run with
+the listed outcome. Add a new scenario to that list.
 
 ## Files
 
@@ -121,3 +149,4 @@ Not tested at all:
 - redirects or retries of pushes
 - a dropped connection other than the first request of a run
 - embedded use through the launcher or binstub, which only replace `bundle`
+- the binstub found through `PATH`; it is run by its full path
