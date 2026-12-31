@@ -7,7 +7,8 @@ require "rbconfig"
 require "tmpdir"
 
 # Loads the plugin entrypoint of a broken copy of this gem the way RubyGems
-# does, which rescues StandardError and ScriptError and goes on.
+# does, which rescues the error and goes on. RubyGems 3.1 and older rescue every
+# Exception, which is what the loader does here.
 class PluginErrorTest < Minitest::Test
   PREFIX = "RUBYGEMS_GEM_SERVER_TLS_"
   LIB = File.expand_path("../lib", __dir__)
@@ -15,7 +16,7 @@ class PluginErrorTest < Minitest::Test
   LOADER = <<~'RUBY'
     begin
       load ARGV.fetch(0)
-    rescue ScriptError, StandardError => e
+    rescue ::Exception => e
       warn "swallowed by RubyGems: #{e.class}"
     end
     puts "command ran"
@@ -55,7 +56,7 @@ class PluginErrorTest < Minitest::Test
   def test_configured_policy_aborts_when_installation_fails
     breakage = lambda do |lib|
       File.open(File.join(File.dirname(lib), "rubygems_pq_tls_policy.rb"), "a") do |file|
-        file.puts "def (Gem::PqTlsPolicy).install! = nil.broken"
+        file.puts "def (Gem::PqTlsPolicy).install!(*); nil.broken; end"
       end
     end
     with_broken_copy(breakage) do |plugin|
@@ -63,6 +64,7 @@ class PluginErrorTest < Minitest::Test
 
       refute success
       assert_includes err, "RubyGems PQ TLS policy failed to load"
+      assert_includes err, "(NoMethodError)"
     end
   end
 
@@ -82,7 +84,7 @@ class PluginErrorTest < Minitest::Test
   def test_trace_only_warns_on_an_unsupported_runtime
     breakage = lambda do |lib|
       File.open(File.join(File.dirname(lib), "rubygems_pq_tls_policy.rb"), "a") do |file|
-        file.puts "def (Gem::PqTlsPolicy).validate_runtime!(*) = raise(Gem::PqTlsPolicy::UnsupportedRuntime, 'no hook')"
+        file.puts "def (Gem::PqTlsPolicy).validate_runtime!(*); raise Gem::PqTlsPolicy::UnsupportedRuntime, 'no hook'; end"
       end
     end
     with_broken_copy(breakage) do |plugin|

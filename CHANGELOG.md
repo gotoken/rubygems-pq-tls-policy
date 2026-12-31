@@ -11,6 +11,7 @@
 - Move the hook to RubyGems' private `Gem::Net::HTTP`; older RubyGems keeps the HTTPS pool hook.
 - Warn when Bundler loads the policy after fetching metadata, or when Bundler cannot be fully covered, and document preloading with `RUBYOPT`.
 - Fix the trace variables doing nothing on their own: either one now installs the hook to observe only, without rejecting or aborting. A group that the runtime cannot report is printed as `group=unobservable`.
+- Fix a policy that could not be set up, for example on an unsupported runtime, being ignored with a warning on RubyGems 3.1 and older, which rescue `abort` in plugins.
 - Abort when a policy is configured and the plugin fails to load for any reason. RubyGems only warns about an ordinary plugin error, which silently disabled the policy.
 - Match `RUBYGEMS_GEM_SERVER_TLS_ALLOWED_GROUPS` case-insensitively. OpenSSL reports the classic group as `x25519`, so `X25519` never matched.
 - Explain in the error message that the key exchange policy is not available on JRuby.
