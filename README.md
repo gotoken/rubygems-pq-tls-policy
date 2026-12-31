@@ -99,9 +99,7 @@ Once this gem is installed, RubyGems auto-loads its plugin entrypoint for RubyGe
 
 The simplest way is `pq-bundle`, or a `bundle` binstub written by `pq-bundle-binstub DIR`. They put the policy in place before Bundler is loaded, need no `RUBYOPT`, and fail the command when Bundler recovers from a rejected connection. See [docs/launcher.md](docs/launcher.md) for the guarantees and limits.
 
-Without them:
-
-Preload the installed plugin with `RUBYOPT`:
+Without them, preload the installed plugin with `RUBYOPT`:
 
 ```sh
 gem install rubygems-pq-tls-policy
