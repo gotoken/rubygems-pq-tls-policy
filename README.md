@@ -1,8 +1,25 @@
 # rubygems-pq-tls-policy
 
-RubyGems plugin that checks negotiated TLS properties for RubyGems gem-server HTTPS connections when explicitly enabled.
+A RubyGems plugin for observing and enforcing post-quantum (PQ) TLS
+policies on HTTPS connections to gem servers.
 
-This repository is an experimental starting point for testing post-quantum TLS policy enforcement around RubyGems operations.
+When explicitly enabled, it checks the negotiated TLS key exchange
+group and the algorithm with which the server's certificate is signed. These checks can be configured independently.
+
+## Status: Experimental
+
+This gem is a tool for research, experiments and evaluation of TLS policy mechanisms in Ruby. It is not intended for production use, and it is not a security enforcement or compliance product.
+
+- **Use it to** observe what RubyGems and Bundler negotiate with a gem server, to try out post-quantum policies, and to evaluate how such policies could work in RubyGems itself.
+- **Do not rely on it as** a security control, or as evidence that a system meets a security or compliance requirement.
+- **What it does is documented and tested.** That covers the behavior, test results and known limits described here and in [docs](docs/), for the versions listed there. It is not a guarantee for other versions or uses.
+
+### Maintenance
+
+- Maintenance is best effort. There is no promised response time or support period, and backports of fixes to older versions are not promised.
+- Settings, output and behavior can change between releases. The [changelog](CHANGELOG.md) lists incompatible changes.
+- It hooks private RubyGems and Bundler methods, so a new RubyGems or Bundler version can break it.
+- Bugs, including cases where a policy is not enforced as documented, are fixed in the open. They are normally described in the release notes, without a security advisory or CVE ID. See the [security policy](SECURITY.md) for what to report privately.
 
 ## Typical uses
 
@@ -12,6 +29,8 @@ Observe negotiated TLS groups:
 RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_TRACE=1 \
   gem install rake
 ```
+
+A trace variable alone only observes: it rejects nothing. A runtime that cannot report the group prints `group=unobservable`, which is different from `group=nil` (the runtime reported no group).
 
 Require PQ TLS key exchange:
 
@@ -33,16 +52,23 @@ Require ML-DSA certificate signatures:
 
 ```sh
 RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_POLICY=pq_required \
-RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_SCOPE=chain_all \
+RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_SCOPE=leaf \
   gem install rake
 ```
 
 ## Scope
 
-When enabled, this plugin extends the `Gem::Net::HTTP` instances created by RubyGems' HTTPS connection pool and checks each connection after `Net::HTTP#connect` completes.
+When enabled, this plugin checks each HTTPS connection made by RubyGems and Bundler, after the TLS handshake and before the request is sent.
 
 The intended scope is RubyGems HTTPS communication with configured gem servers and gem push hosts, such as `https://rubygems.org` or a private gem server.
-The hook is installed on RubyGems' HTTPS pool and on the individual RubyGems HTTP connection instances it creates; it is not installed globally on `OpenSSL::SSL::SSLSocket` or `Net::HTTP`.
+The hook is installed on `Gem::Net::HTTP`, the private copy of net-http that RubyGems 3.5 and newer ships for itself and Bundler. It is not installed on `OpenSSL::SSL::SSLSocket` or the general `Net::HTTP`, so application connections are not affected.
+On older RubyGems, which has no private copy, only connections from RubyGems' own HTTPS pool are checked.
+
+Plain `http://` connections to a gem server have no handshake to check. With a required policy they are refused before the connection is opened: sources, mirrors, redirects, `gem` commands and Bundler alike. HTTPS through an HTTP proxy (`CONNECT`) is allowed. When only observing, they are made and reported once per host. `file://` sources and local `.gem` files are not connections.
+This also refuses the plain HTTP credential lookup of an S3 `instance_profile` source, so such sources do not work under a required policy.
+
+Bundler needs [preloading](#using-with-bundler) for its metadata requests to be checked, and Bundler 2.5.6 and older is not fully covered.
+See [HTTPS connection paths](docs/https-connection-paths.md) for the full list of connections.
 
 This is **not** a sandbox. It does **not** restrict network connections made by:
 
@@ -52,7 +78,7 @@ This is **not** a sandbox. It does **not** restrict network connections made by:
 - RubyGems or Bundler plugins
 - git, ssh, curl, make, compiler toolchains, or other subprocesses
 - non-Ruby OpenSSL implementations
-- JRuby Java TLS internals, unless they expose the same Ruby OpenSSL behavior
+- Java TLS code used directly on JRuby
 
 For full egress control, use OS/container-level network policy.
 
@@ -62,15 +88,20 @@ The gem install metadata requires:
 
 - Ruby 2.7 or newer
 - RubyGems 2.3.0 or newer
-- `openssl` gem 4.0.x
+- `openssl` gem 4.x, 4.0.0 or newer (`~> 4.0`)
 
 At runtime, enabling the policy also requires Ruby's OpenSSL extension to be backed by OpenSSL 3.5.0 or newer for the default PQ TLS group.
-The plugin checks runtime capabilities when it is enabled, including RubyGems' HTTPS connection pool hooks, `OpenSSL::SSL::SSLSocket#group`, and OpenSSL library version.
+The plugin checks runtime capabilities when it is enabled, including the RubyGems connection hook, `OpenSSL::SSL::SSLSocket#group`, and OpenSSL library version.
 If these capabilities are missing, the plugin fails closed before the requested RubyGems operation runs.
+
+The key exchange policy is not available on JRuby, because JRuby-OpenSSL does not expose the negotiated group.
+Tracing works there too: a key exchange trace prints `group=unobservable`.
+The certificate signature policy needs neither `SSLSocket#group` nor OpenSSL 3.5, and also works on JRuby.
 
 ## Configuration
 
-The plugin is disabled by default.
+The plugin is disabled by default. Setting a policy or a trace variable enables it.
+With trace variables only, it observes and never rejects a connection; if it cannot be set up, it prints a warning and the command continues.
 
 ```sh
 RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY=pq_required \
@@ -78,44 +109,87 @@ RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY=pq_required \
 ```
 
 Once this gem is installed, RubyGems auto-loads its plugin entrypoint for RubyGems commands.
-If one of the policy environment variables below enables the plugin, the same RubyGems HTTPS hook is also active for `bundle install` when Bundler resolves or installs gems from RubyGems gem servers.
 
-For example:
+### Using with Bundler
+
+The simplest way is `pq-bundle`, or a `bundle` binstub written by `pq-bundle-binstub DIR`. They put the policy in place before Bundler is loaded, need no `RUBYOPT`, and fail the command when Bundler recovers from a rejected connection. See [docs/launcher.md](docs/launcher.md) for the guarantees and limits.
+
+Without them, preload the installed plugin with `RUBYOPT`:
 
 ```sh
 gem install rubygems-pq-tls-policy
 
+plugin="$(gem contents rubygems-pq-tls-policy | grep '/lib/rubygems_plugin.rb$')"
+
+RUBYOPT="-r$plugin" \
 RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY=pq_required \
 RUBYGEMS_GEM_SERVER_TLS_ALLOWED_GROUPS=X25519MLKEM768 \
   bundle install
 ```
 
+Without `RUBYOPT`, the policy is only partly applied, or not applied at all, because of when Bundler loads RubyGems plugins:
+
+| Command | Metadata requests | Gem downloads |
+|---|---|---|
+| `bundle install`, `bundle update` | not checked | checked; a warning is printed |
+| `bundle install` with a custom `path` | **not checked, no warning** | **not checked, no warning** |
+| `bundle lock`, `bundle outdated` | **not checked, no warning** | none |
+
+A lockfile whose `BUNDLED WITH` is 2.5.6 or older makes Bundler switch to that version, which fetches metadata through the general `Net::HTTP` (2.5.0 to 2.5.6 do so on RubyGems 3.5.7 and newer). Those requests are not checked even with `RUBYOPT`, and with the policy preloaded the gem downloads of Bundler 2.5.0 to 2.5.6 fail with `Bad response OK 200`. Update the lockfile with `bundle update --bundler`.
+
+A rejected connection makes Bundler exit with an error. The violation is printed as a Ruby error, not through Bundler's issue report template.
+
+A required policy needs Bundler 2.5.7 to 4.1.4, the range that is tested. `pq-bundle` and the binstub refuse any other Bundler before it runs. The plugin refuses a newer one before the first connection; it cannot stop an older one and warns instead, as described above. To try one exact newer version, set `RUBYGEMS_GEM_SERVER_TLS_ALLOW_UNTESTED_BUNDLER` to that version, for example `4.1.5`. This prints a warning and is unsupported: nothing shows that the requests of that Bundler are checked.
+
+### Authenticated connections
+
+A group or a certificate tells something about the gem server only if the server was identified. Each trace line has one of these, followed only by `local_port=`:
+
+| Field | Meaning |
+|---|---|
+| `authenticated=true` | Certificate verification and hostname verification were both on, and the chain verified against the trust anchors RubyGems or Bundler is configured with. |
+| `authenticated=false` | Verification was off (`:ssl_verify_mode: 0` in `.gemrc`, `BUNDLE_SSL_VERIFY_MODE=0` or `ssl_verify_mode` in any Bundler configuration file, `verify_hostname = false`), or the chain did not verify. |
+| `authenticated=unknown` | The runtime did not report the state, or a `verify_callback` other than RubyGems' own decided it. |
+
+With a required policy, any connection that is not `authenticated=true` is rejected before a request is sent, with a `TLS authentication policy violation`. This also holds when a project's `.bundle/config` switches verification off. When only observing, the connection continues and the trace says what was found.
+
+The trust anchors are whatever the client was configured with: the system store, `SSL_CERT_FILE`, `:ssl_ca_cert` in `.gemrc`, or `ssl_ca_cert` in a Bundler configuration file, including a project's `.bundle/config`, which takes precedence over the environment. A project can therefore name its own CA and still be reported `authenticated=true`; the policy does not override Bundler's settings and does not warn about this.
+
+The plugin does not verify anything itself and does not change these settings. It reads the client's settings and `SSLSocket#verify_result`, which also covers a session first accepted without verification and resumed later.
+
+### Environment variables
+
 Supported environment variables:
 
 | Variable | Example | Meaning |
 |---|---|---|
-| `RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY` | `pq_required` | Enables policy enforcement. `default`, `off`, `disabled`, or unset disables it. |
-| `RUBYGEMS_GEM_SERVER_TLS_ALLOWED_GROUPS` | `X25519MLKEM768` | Colon- or comma-separated list of allowed negotiated TLS groups. |
-| `RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_POLICY` | `pq_observe` | Enables certificate signature observation or enforcement. `default`, `off`, `disabled`, or unset disables it. `pq_observe` only traces; `pq_required` rejects non-compliant chains. |
-| `RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_SCOPE` | `leaf` | Certificate signature check scope: `leaf`, `chain_any`, or `chain_all`. Defaults to `leaf`. |
-| `RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_TRACE` | `1` | Prints certificate signature policy observations. `pq_observe` also prints these observations. |
-| `RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_TRACE` | `1` | Prints observed TLS version, cipher, and negotiated group. |
+| `RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY` | `pq_required` | Enables policy enforcement. `default`, `off`, `disabled`, or unset disables enforcement. |
+| `RUBYGEMS_GEM_SERVER_TLS_ALLOWED_GROUPS` | `X25519MLKEM768` | Colon- or comma-separated list of allowed negotiated TLS groups. Names are not case-sensitive. |
+| `RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_POLICY` | `pq_observe` | Enables certificate signature observation or enforcement. `default`, `off`, `disabled`, or unset disables it. `pq_observe` only traces; `pq_required` rejects a noncompliant server certificate. |
+| `RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_SCOPE` | `leaf` | `leaf` (default), or `chain_any` / `chain_all` for observation only. See below. |
+| `RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_TRACE` | `1` | Prints certificate signature observations, with or without a policy. `pq_observe` also prints these observations. |
+| `RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_TRACE` | `1` | Prints observed TLS version, cipher, and negotiated group (or `unobservable`), with or without a policy. |
+| `RUBYGEMS_GEM_SERVER_TLS_ALLOW_UNTESTED_BUNDLER` | `4.1.5` | Unsupported. Lets exactly this Bundler version, newer than the tested range, run under a required policy. |
+
+When both policies are required, both are always evaluated and traced, and one error names every check that failed.
 
 ### Certificate signature scope
 
-`RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_SCOPE` controls which certificates are used for certificate-signature policy decisions. In this plugin's RubyGems integration, the check is performed on RubyGems' outgoing HTTPS connections to configured gem servers and gem push hosts, so the relevant socket is a TLS client socket. In that client-side context, the peer is the gem server.
+`RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_SCOPE` selects the certificates whose X.509 `signatureAlgorithm` is judged. This is the signature the issuer put on a certificate. It says nothing about the server's own key or the signature in the TLS handshake.
 
-The certificate chain is read from `OpenSSL::SSL::SSLSocket#peer_cert_chain` after the TLS handshake. Ruby/OpenSSL returns the peer certificate chain with the peer's certificate first, followed by intermediate CA certificates. The locally trusted trust anchor/root certificate used for verification is not added to this returned chain.
-
-| Scope | Certificates checked | `pq_required` passes when |
+| Scope | Certificates judged | Use |
 |---|---|---|
-| `leaf` | Only the first certificate returned by `peer_cert_chain`, i.e. the gem server's leaf certificate. | The leaf certificate uses an allowed certificate signature algorithm. |
-| `chain_any` | All certificates returned by `peer_cert_chain`. | At least one returned certificate uses an allowed certificate signature algorithm. |
-| `chain_all` | All certificates returned by `peer_cert_chain`. | Every returned certificate uses an allowed certificate signature algorithm. |
+| `leaf` (default) | The server's own certificate, `SSLSocket#peer_cert`. | `pq_observe` and `pq_required` |
+| `chain_any` | The certificates the server sent, `SSLSocket#peer_cert_chain`: compliant if any one is. | `pq_observe` only |
+| `chain_all` | The same set: compliant if every one is. | `pq_observe` only |
 
-This check inspects the X.509 certificate `signatureAlgorithm` for the returned certificate chain. It is independent from the TLS key exchange policy, which inspects the negotiated TLS group.
+`pq_required` with `chain_any` or `chain_all` is refused as an invalid configuration before any connection. Ruby exposes the certificates the server sent, not the chain that was verified, and the two differ. Measured on Ruby 4.1.0 with OpenSSL 3.5:
 
-If `peer_cert_chain` is unavailable or empty, the implementation falls back to `peer_cert` and treats it as a single-certificate chain.
+- A server that leaves out a classically signed intermediate which the client has in its own store is judged compliant by `chain_all`, although the verified chain contains that certificate.
+- A server that adds an unrelated ML-DSA-signed certificate to a classic chain is judged compliant by `chain_any`.
+- A server that sends an extra or a self-signed root certificate with a classic signature is judged noncompliant by `chain_all`, although no such signature was relied on.
+
+When observing, a trace line for these scopes says `cert_signature_source=peer_sent`; for `leaf` it says `cert_signature_source=peer_cert`. Version 2.0.0 accepted both chain scopes with `pq_required`; use `leaf` instead.
 
 Default allowed group:
 
@@ -162,14 +236,17 @@ RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_TRACE=1 \
 A compliant connection prints trace output similar to:
 
 ```text
-[rubygems:tls] host=rubygems.org version=TLSv1.3 cipher=TLS_AES_256_GCM_SHA384 group="X25519MLKEM768"
-[rubygems:tls] host=rubygems.org cert_signature_scope=leaf cert_signature_algorithms=["ML-DSA-44"] cert_pq=true
+[rubygems:tls] host=rubygems.org version=TLSv1.3 cipher=TLS_AES_256_GCM_SHA384 group="X25519MLKEM768" authenticated=true local_port=50412
+[rubygems:tls] host=rubygems.org cert_signature_scope=leaf cert_signature_algorithms=["ML-DSA-44"] cert_pq=true cert_signature_source=peer_cert authenticated=true local_port=50412
 ```
 
-A non-compliant connection raises `Gem::PqTlsPolicy::Violation` before the RubyGems HTTP request proceeds. See "Certificate signature scope" for how certificate chains are interpreted.
+`local_port` is the client's port of that connection.
 
-If the policy is enabled on an unsupported runtime, the RubyGems plugin entrypoint exits the `gem` command before the requested operation runs.
+A noncompliant connection raises `Gem::PqTlsPolicy::Violation` before the RubyGems HTTP request proceeds. The plugin keeps no state: if the caller rescues the error, a later connection is checked again by itself, and requests on other connections that are already open continue. `pq-bundle` and the binstub are stricter; see [docs/launcher.md](docs/launcher.md).
+
+If a policy variable is set and the plugin cannot be set up, for an unsupported runtime or any other error, the RubyGems plugin entrypoint exits the command before the requested operation runs.
 This is intentional because RubyGems treats ordinary plugin load exceptions as warnings and otherwise continues.
+It does not help if `rubygems_plugin.rb` itself cannot be parsed or read, or if RubyGems or Bundler never loads it.
 
 ## OpenSSL configuration
 
@@ -248,7 +325,8 @@ script/diagnose-tls
 The diagnostic prints whether the current Ruby/OpenSSL exposes the APIs used by this plugin, especially:
 
 - `OpenSSL::SSL::SSLSocket#group`
-- `Gem::Request::HTTPSPool#setup_connection`
+- `OpenSSL::SSL::SSLSocket#peer_sigalg`
+- `Gem::Net::HTTP` (whether RubyGems has its own copy)
 - `OpenSSL::SSL::SSLContext#groups=`
 
 `OpenSSL::SSL::SSLContext#groups=` is used only by this plugin's development test server to force specific TLS groups during local real-TLS tests.
@@ -267,7 +345,7 @@ The integration script:
 2. creates a static RubyGems repository,
 3. generates a localhost certificate,
 4. starts a localhost HTTPS gem server with `X25519MLKEM768`,
-5. runs `gem fetch`, `gem install`, `bundle install`, and `gem push --host`,
+5. runs `gem fetch`, `gem install`, `bundle install`, `bundle lock`, and `gem push --host`,
 6. verifies certificate signature `pq_observe` and `pq_required` behavior with classic and ML-DSA self-signed certificates,
 7. restarts the server with `X25519`, and
 8. verifies that non-PQ TLS group usage is rejected.
@@ -294,13 +372,14 @@ If your local Ruby/OpenSSL is not suitable, use Docker:
 script/integration-docker
 ```
 
-This runs `script/integration` in the official `ruby:4.0.5-trixie` image, which currently provides Ruby 4.0.5 linked against OpenSSL 3.5.
-It also verifies that an installed plugin auto-load on `ruby:4.0.5-bookworm` fails closed before the requested `gem` operation runs.
+This runs `script/integration` in the official `ruby:4.1.0-trixie` image, which currently provides Ruby 4.1.0 linked against OpenSSL 3.5.
+It sets `REQUIRE_BUNDLER_METADATA=1`, which makes the script fail instead of skipping the Bundler metadata checks; set it to `0` for an image whose Bundler is not covered.
+It also verifies that an installed plugin auto-load on `ruby:4.1.0-bookworm` fails closed before the requested `gem` operation runs.
 
 To use another image:
 
 ```sh
-RUBY_DOCKER_IMAGE=ruby:4.0.5-trixie script/integration-docker
+RUBY_DOCKER_IMAGE=ruby:4.1.0-trixie script/integration-docker
 ```
 
 To run only the certificate signature policy matrix used by GitHub Actions:
@@ -333,32 +412,39 @@ To verify the plugin's runtime checks against both supported and unsupported Rub
 script/runtime-check-docker
 ```
 
-By default this expects `ruby:4.0.5-trixie` to pass and `ruby:4.0.5-bookworm` to fail before installation with `Gem::PqTlsPolicy::UnsupportedRuntime`.
+By default this expects `ruby:4.1.0-trixie` to pass and `ruby:4.1.0-bookworm` to fail before installation with `Gem::PqTlsPolicy::UnsupportedRuntime`.
 
 To use different images:
 
 ```sh
-SUPPORTED_RUBY_DOCKER_IMAGE=ruby:4.0.5-trixie \
-UNSUPPORTED_RUBY_DOCKER_IMAGE=ruby:4.0.5-bookworm \
+SUPPORTED_RUBY_DOCKER_IMAGE=ruby:4.1.0-trixie \
+UNSUPPORTED_RUBY_DOCKER_IMAGE=ruby:4.1.0-bookworm \
   script/runtime-check-docker
 ```
 
 ## Docker compatibility probes
 
-To run source-checkout probes on JRuby and TruffleRuby:
+To check each runtime against its expected result:
 
 ```sh
 script/compatibility-docker
 ```
 
-These probes load the plugin code directly from the checkout, print diagnostics, and verify that enabling the policy either installs cleanly or fails with `Gem::PqTlsPolicy::UnsupportedRuntime`.
+Each policy must either install or fail with `Gem::PqTlsPolicy::UnsupportedRuntime`, as fixed for that runtime in the script. Each runtime must also complete a request with only the key exchange trace set, printing the group or `group=unobservable`. Any other result fails the probe.
 
-To use different images:
+To check some runtimes only, or to use different images:
 
 ```sh
-JRUBY_DOCKER_IMAGE=jruby:latest \
-TRUFFLERUBY_DOCKER_IMAGE=ghcr.io/flavorjones/truffleruby:latest \
+COMPAT_ONLY=jruby,truffleruby \
+JRUBY_DOCKER_IMAGE=jruby:10.1.3.1-jdk25 \
+TRUFFLERUBY_DOCKER_IMAGE=ghcr.io/truffleruby/truffleruby:40.1.1 \
   script/compatibility-docker
+```
+
+To see what a runtime negotiates and what Ruby can observe afterwards:
+
+```sh
+script/probe-tls-observability-docker
 ```
 
 To test the minimum supported Ruby/RubyGems line with OpenSSL 3.5 from Debian trixie:
@@ -377,21 +463,22 @@ This repository includes three workflows:
 
 | Workflow | Purpose |
 |---|---|
-| `CI` | Unit tests and gem build on MRI Ruby. |
-| `Compatibility` | Docker probes on JRuby, TruffleRuby, and Ruby 2.7/RubyGems 2.3/OpenSSL gem 4.0. |
-| `PQ TLS Integration` | Runs unit tests, localhost real-TLS command tests, certificate signature policy matrix cases, and unsupported-runtime fail-closed checks. |
+| `CI` | Unit tests and gem build on MRI Ruby 4.0 and 4.1. |
+| `Compatibility` | Expected-result probes on MRI, JRuby and TruffleRuby, and unit tests on Ruby 2.7/RubyGems 2.3/OpenSSL gem 4.0. |
+| `PQ TLS Integration` | Runs unit tests and localhost real-TLS command tests on Ruby 4.1, Ruby 4.0 and TruffleRuby, plus classic-only client, certificate signature policy matrix cases, and unsupported-runtime fail-closed checks. |
 
-Compatibility results should be treated as observed behavior, not a compatibility guarantee. Docker `latest` tags are mutable, so JRuby and TruffleRuby rows record the runtime versions observed by the compatibility probe.
+Compatibility results should be treated as observed behavior, not a compatibility guarantee. Images are pinned, and these results were observed on 2026-12-31.
 
-Observed compatibility:
+| Runtime | Case | Key exchange policy | Certificate signature policy | Real TLS integration |
+|---|---|---:|---:|---:|
+| `ruby:4.1.0-trixie` (OpenSSL 3.5.10) | PQC available | ✅ | ✅ | ✅ |
+| `ruby:4.0.10-trixie` (OpenSSL 3.5.10) | PQC available | ✅ | ✅ | ✅ |
+| TruffleRuby 40.1.1 (OpenSSL 3.5.9) | PQC available | ✅ | ✅ | ✅ |
+| Ruby 2.7.8 + RubyGems 2.3.0 + `openssl` gem 4.0.0 on Debian trixie | PQC available | ✅ | ✅ | ✅ (Bundler metadata not covered) |
+| `ruby:4.1.0-bookworm` (OpenSSL 3.0.22) | Classic only | ❌ | ✅ | N/A |
+| JRuby 10.1.3.1 on JDK 25 (JRuby-OpenSSL 0.19.4) | PQC negotiated but not observable | ❌ | ✅ | N/A |
 
-| Runtime | Policy enablement | `SSLSocket#group` | Real TLS integration | Notes |
-|---|---:|---:|---:|---|
-| `ruby:4.0.5-trixie` (MRI Ruby 4.0.5 + OpenSSL 3.5) | ✅ | ✅ | ✅ | Default Docker integration/runtime-check image and `PQ TLS Integration` container. |
-| Ruby 2.7.8 + RubyGems 2.3.0 + `openssl` gem 4.0.0 on Debian trixie | ✅ | ✅ | ✅ | Minimum supported Ruby/RubyGems probe via `script/ruby27-openssl4-docker`. |
-| `ruby:4.0.5-bookworm` | ❌ | ❌ | N/A | Expected to fail with `Gem::PqTlsPolicy::UnsupportedRuntime`. |
-| JRuby 10.1.0.0 (Ruby 4.0.0), JRuby-OpenSSL 0.15.6 | ❌ | ❌ | N/A | Observed by source-checkout compatibility probe on 2026-05-22. |
-| TruffleRuby 24.2.2 (Ruby 3.3.7), OpenSSL 3.5.1 | ❌ | ❌ | N/A | Observed by source-checkout compatibility probe on 2026-05-22. |
+❌ means that enabling the policy fails with `Gem::PqTlsPolicy::UnsupportedRuntime`. See [TLS observability](docs/tls-observability.md) for details, and [API gaps](docs/policy-api-gaps.md) for what current APIs cannot do.
 
 ## Command coverage
 
@@ -401,18 +488,18 @@ The real-TLS integration currently exercises:
 |---|---|
 | `gem fetch` | download/read |
 | `gem install` | download/read |
-| `bundle install` | Bundler resolution/install |
+| `bundle install`, `bundle lock` | Bundler metadata, resolution, install |
 | `gem push --host` | upload/write |
 
 The `gem push` test uses a local fake RubyGems-compatible HTTPS endpoint. It does not publish anything to RubyGems.org.
 
 ## Security model
 
-This plugin checks the negotiated TLS group after TLS handshake and hostname verification, but before RubyGems continues with the HTTPS request.
-When certificate signature policy is enabled, it also checks the peer certificate chain after TLS handshake and hostname verification.
+This plugin checks the negotiated TLS group and the server certificate's signature after the TLS handshake and hostname verification, but before RubyGems continues with the HTTPS request.
+A required policy also requires that the handshake authenticated the server; see [Authenticated connections](#authenticated-connections).
 
-It does not prevent a non-PQ TLS handshake from happening. It rejects the connection after observing the negotiated group.
-Likewise, certificate signature enforcement rejects the connection only after the server certificate chain has already been received and verified by the TLS stack.
+It does not prevent a non-PQ TLS handshake from happening. It rejects the connection after observing it.
+The certificate signature check reads one signature on one certificate. It does not establish that every signature the verification relied on is post-quantum.
 
 For a stronger design, combine this plugin with client-side TLS group configuration, an internal gem mirror, or container/network-level egress policy.
 
@@ -427,7 +514,7 @@ gem build rubygems-pq-tls-policy.gemspec
 Install locally:
 
 ```sh
-gem install ./rubygems-pq-tls-policy-2.0.0.gem
+gem install ./rubygems-pq-tls-policy-3.0.0.gem
 ```
 
 ## License
