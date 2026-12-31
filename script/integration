@@ -77,6 +77,46 @@ expect_output_contains() {
   fi
 }
 
+expect_output_excludes() {
+  local output="$1"
+  local unexpected="$2"
+
+  if grep -q "$unexpected" <<<"$output"; then
+    echo "expected output not to contain: $unexpected" >&2
+    printf "%s\n" "$output" >&2
+    exit 1
+  fi
+}
+
+# Bundler metadata requests are covered only when RubyGems has its own copy of
+# net-http and Bundler (2.5.0 or newer) uses it.
+bundler_metadata_covered() {
+  ruby -rbundler -e 'require "rubygems/request"; vendored = defined?(Gem::Net::HTTP) && !(defined?(::Net::HTTP) && Gem::Net::HTTP.equal?(::Net::HTTP)); exit(vendored && Gem::Version.new(Bundler::VERSION) >= Gem::Version.new("2.5.0") ? 0 : 1)'
+}
+
+# A fresh application with its own Bundler config and compact index cache.
+prepare_bundle_app() {
+  local dir="$TMP/$1"
+  rm -rf "$dir"
+  mkdir -p "$dir"
+  cat > "$dir/Gemfile" <<RUBY
+source "$SOURCE_URL"
+gem "pq_tls_fixture"
+RUBY
+}
+
+isolated_bundle() {
+  local dir="$TMP/$1"
+  shift
+  (
+    cd "$dir"
+    env -u BUNDLE_PATH \
+      BUNDLE_APP_CONFIG="$dir/.bundle" \
+      BUNDLE_USER_HOME="$dir/.bundle_user" \
+      "$@"
+  )
+}
+
 require_integration_tls_support() {
   if ruby -ropenssl -e 'socket = OpenSSL::SSL::SSLSocket; context = OpenSSL::SSL::SSLContext.new; exit(socket.method_defined?(:group) && context.respond_to?(:groups=) ? 0 : 1)'; then
     return
@@ -161,6 +201,16 @@ RUBY
   ruby -S bundle config path vendor/bundle
   ruby -S bundle install
 )
+
+if bundler_metadata_covered; then
+  echo "== bundle lock checks metadata connections"
+  prepare_bundle_app bundle_lock_app
+  output="$(isolated_bundle bundle_lock_app ruby -S bundle lock 2>&1)"
+  printf "%s\n" "$output"
+  expect_output_contains "$output" 'rubygems:tls] host=.*group="X25519MLKEM768"'
+else
+  echo "== skip Bundler metadata checks: not covered by this RubyGems/Bundler"
+fi
 
 echo "== gem push"
 gem push "$TMP/fixture/pq_tls_fixture-0.1.0.gem" --host "$SOURCE_URL"
@@ -262,6 +312,34 @@ start_server "X25519MLKEM768" "$TMP/pushed_autoload.gem" "$TMP/server-autoload-p
     SSL_CERT_FILE="$SSL_CERT_FILE" \
     gem fetch pq_tls_fixture --clear-sources --source "$SOURCE_URL"
 )
+
+if bundler_metadata_covered; then
+  autoload_bundle() {
+    isolated_bundle autoload_bundle_app env \
+      RUBYOPT="${1}" \
+      GEM_HOME="$AUTOLOAD_GEM_HOME" \
+      GEM_PATH="$AUTOLOAD_GEM_HOME" \
+      ruby -S bundle install
+  }
+  compat_rubyopt="${RUBYGEMS_PQ_TLS_POLICY_INTEGRATION_COMPAT_RUBYOPT:-}"
+  installed_plugin="$(ls "$AUTOLOAD_GEM_HOME"/gems/rubygems-pq-tls-policy-*/lib/rubygems_plugin.rb)"
+
+  echo "== installed plugin bundle install warns about late loading"
+  prepare_bundle_app autoload_bundle_app
+  output="$(autoload_bundle "$compat_rubyopt" 2>&1)"
+  printf "%s\n" "$output"
+  expect_output_contains "$output" "rubygems:tls] warning: .*may not have been checked"
+
+  echo "== preloaded installed plugin bundle install does not warn"
+  env GEM_HOME="$AUTOLOAD_GEM_HOME" GEM_PATH="$AUTOLOAD_GEM_HOME" RUBYOPT="$compat_rubyopt" \
+    gem uninstall pq_tls_fixture --all --executables
+  prepare_bundle_app autoload_bundle_app
+  output="$(autoload_bundle "$compat_rubyopt -r$installed_plugin" 2>&1)"
+  printf "%s\n" "$output"
+  expect_output_contains "$output" "Fetching pq_tls_fixture"
+  expect_output_contains "$output" 'rubygems:tls] host=.*group="X25519MLKEM768"'
+  expect_output_excludes "$output" "rubygems:tls] warning:"
+fi
 stop_server
 
 echo "== start non-PQ TLS gem server for failure checks"
@@ -274,6 +352,27 @@ start_server "X25519" "$TMP/pushed_nonpq.gem" "$TMP/server-nonpq.log"
   echo "== gem fetch should fail with non-PQ group"
   expect_failure gem fetch pq_tls_fixture --clear-sources --source "$SOURCE_URL"
 )
+
+if bundler_metadata_covered; then
+  for command in lock install; do
+    echo "== bundle $command should fail with non-PQ group"
+    prepare_bundle_app bundle_nonpq_app
+    set +e
+    output="$(isolated_bundle bundle_nonpq_app ruby -S bundle "$command" 2>&1)"
+    status=$?
+    set -e
+    printf "%s\n" "$output"
+    if [[ "$status" -eq 0 ]]; then
+      echo "bundle $command should fail with a non-PQ group" >&2
+      exit 1
+    fi
+    expect_output_contains "$output" "TLS key exchange policy violation"
+    if [[ -e "$TMP/bundle_nonpq_app/Gemfile.lock" ]]; then
+      echo "bundle $command resolved over a rejected connection" >&2
+      exit 1
+    fi
+  done
+fi
 
 echo "== gem push should fail before body is accepted"
 expect_failure gem push "$TMP/fixture/pq_tls_fixture-0.1.0.gem" --host "$SOURCE_URL"
