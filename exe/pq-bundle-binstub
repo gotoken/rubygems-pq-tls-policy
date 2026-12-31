@@ -1,6 +1,7 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
+require "shellwords"
 require_relative "../lib/rubygems_pq_tls_policy/binstub"
 
 usage = <<~TEXT
@@ -28,7 +29,7 @@ puts <<~TEXT
 
   Run it by its path, or put its directory first in PATH where you want it:
 
-    export PATH="#{File.dirname(path)}:$PATH"
+    export PATH=#{Shellwords.escape(File.dirname(path))}:"$PATH"
 
   PATH and shell configuration were not changed. Delete the file to undo.
 TEXT

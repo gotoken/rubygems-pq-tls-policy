@@ -8,7 +8,8 @@ module Gem
     module Binstub
       class Refused < Gem::PqTlsPolicy::Error; end
 
-      MARKER = "# pq-bundle-binstub v1 (rubygems-pq-tls-policy)"
+      MARKER_PREFIX = "# pq-bundle-binstub v"
+      MARKER = "#{MARKER_PREFIX}1 (rubygems-pq-tls-policy)"
 
       SCRIPT = <<~RUBY
         #!/usr/bin/env ruby
@@ -53,6 +54,8 @@ module Gem
         # Returns the path written. Raises Refused rather than touch anything
         # this generator did not write.
         def write(dir)
+          raise Refused, "no directory given" if dir.to_s.empty?
+
           dir = File.expand_path(dir)
           raise Refused, "#{dir} is not a directory" unless File.directory?(dir)
 
@@ -70,8 +73,10 @@ module Gem
           target
         end
 
+        # The marker is the fourth line of every version of the binstub.
         def ours?(path)
-          File.open(path, "rb") { |file| file.read(1024).to_s }.include?(MARKER[/\A# pq-bundle-binstub/])
+          lines = File.open(path, "rb") { |file| Array.new(4) { file.gets("\n", 200) } }
+          lines.last.to_s.start_with?(MARKER_PREFIX)
         end
 
         private

@@ -30,7 +30,7 @@ module Gem
       # failure every further connection is refused before it is opened.
       module ConnectionGuard
         def connect
-          Launcher.before_connect!
+          Launcher.before_connect!(self)
           super
         rescue Gem::PqTlsPolicy::Error => e
           Launcher.record_failure(e)
@@ -62,10 +62,17 @@ module Gem
         end
       end
 
-      # Bundler replaces its process with Kernel.exec in a few places. at_exit
-      # does not run then, so a failed policy would go unreported.
+      # Bundler hands its process over with Kernel.exec in a few places, where
+      # at_exit does not run, or with Kernel.load. After a policy failure the
+      # command stops there instead.
       module ExecGuard
         def exec(*)
+          exit 1 if Launcher.failure
+          super
+        end
+
+        # `bundle exec` runs a Ruby script with Kernel.load in this process.
+        def load(*)
           exit 1 if Launcher.failure
           super
         end
@@ -78,6 +85,7 @@ module Gem
           requirement = bundler_requirement!(argv)
           begin
             prepare(argv, requirement)
+            check_loaded_bundler(requirement) if config
           rescue StandardError, ScriptError => e
             abort "#{PREFIX} cannot set up the TLS policy, so Bundler was not started: " \
               "#{e.message} (#{e.class})"
@@ -94,13 +102,24 @@ module Gem
           config.pq_required? || config.cert_signature_pq_required?
         end
 
-        def before_connect!
+        def before_connect!(http)
           if failure
             @refused += 1
             raise Gem::PqTlsPolicy::Violation,
               "connection refused because the TLS policy already failed in this process: #{failure.message}"
           end
           runtime_checked!
+          plain_http(http) unless http.use_ssl?
+        end
+
+        # A plain HTTP connection has nothing the policy can check. It is
+        # reported once per host and allowed; raise a Violation here instead
+        # to refuse it. Only the host is printed.
+        def plain_http(http)
+          host = http.address.to_s
+          return if @plain_http_mutex.synchronize { @plain_http_hosts.include?(host) || !@plain_http_hosts.push(host) }
+
+          Gem::PqTlsPolicy.say "#{PREFIX} warning: the connection to host=#{host} is not TLS; the TLS policy does not apply to it."
         end
 
         def record_failure(error)
@@ -153,13 +172,27 @@ module Gem
           config.validate!
           @config = config
           @refused = 0
+          @plain_http_hosts = []
+          @plain_http_mutex = Mutex.new
           Gem::PqTlsPolicy.singleton_class.prepend(PinnedConfig, CheckGuard)
           at_exit { finish }
 
           Gem::PqTlsPolicy.install_hook!
           guard_connections(config)
           runtime_checked! unless EXEC_COMMANDS.include?(argv.first)
-          check_bundler(select_bundler(requirement), config)
+          selected = select_bundler(requirement)
+          check_bundler(selected.version, config) if selected # RubyGems reports a missing Bundler itself.
+        end
+
+        # The selected gem is not necessarily the Bundler that gets loaded:
+        # the load path can put another one first, and Bundler can be loaded
+        # before this file runs. So load it and judge what is there, before
+        # its command line starts.
+        def check_loaded_bundler(requirement)
+          Gem.activate_bin_path("bundler", "bundle", requirement)
+          require "bundler"
+          loaded = Gem::Version.new(::Bundler::VERSION)
+          check_bundler(loaded, config) unless @checked_bundler == loaded
         end
 
         def guard_connections(config)
@@ -181,10 +214,8 @@ module Gem
           dependency.matching_specs(true).find { |spec| spec.executables.include?("bundle") }
         end
 
-        def check_bundler(spec, config)
-          return unless spec # RubyGems reports the missing Bundler itself.
-
-          version = spec.version
+        def check_bundler(version, config)
+          @checked_bundler = version
           if version < MIN_BUNDLER || !Gem::PqTlsPolicy.send(:vendored_net_http)
             message = "Bundler #{version} fetches gem metadata outside this policy " \
               "(Bundler #{MIN_BUNDLER} or newer on RubyGems 3.5 or newer is needed)"

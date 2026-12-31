@@ -3,6 +3,7 @@
 require_relative "test_helper"
 require "open3"
 require "rbconfig"
+require "tmpdir"
 require "rubygems_pq_tls_policy/launcher"
 
 class LauncherTest < Minitest::Test
@@ -11,14 +12,15 @@ class LauncherTest < Minitest::Test
   POLICY_VARIABLES = Gem::PqTlsPolicy::Config.constants.grep(/_ENV\z/)
     .map { |name| Gem::PqTlsPolicy::Config.const_get(name) }.freeze
   CERT_REQUIRED = { "RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_POLICY" => "pq_required" }.freeze
-  FakeSpec = Struct.new(:version)
 
   def config(env = {})
     Gem::PqTlsPolicy::Config.new(env)
   end
 
   def run_ruby(env, *args)
-    clean = POLICY_VARIABLES.to_h { |name| [name, nil] }.merge("RUBYOPT" => nil, "BUNDLER_VERSION" => nil)
+    # Also drops what `bundle exec` adds, which preloads its own Bundler.
+    inherited = ENV.keys.grep(/\A(BUNDLE_|BUNDLER_|RUBYOPT\z|RUBYLIB\z)/) + POLICY_VARIABLES
+    clean = inherited.to_h { |name| [name, nil] }
     Open3.capture3(clean.merge(env), RbConfig.ruby, *args)
   end
 
@@ -37,7 +39,7 @@ class LauncherTest < Minitest::Test
   end
 
   def check_bundler(version, env)
-    capture_io { Launcher.send(:check_bundler, FakeSpec.new(Gem::Version.new(version)), config(env)) }.last
+    capture_io { Launcher.send(:check_bundler, Gem::Version.new(version), config(env)) }.last
   end
 
   def test_launcher_file_is_named_bundle_and_is_not_executable
@@ -100,6 +102,61 @@ class LauncherTest < Minitest::Test
     assert_empty check_bundler("2.5.0", CERT_REQUIRED)
     assert_empty check_bundler("4.1.4", CERT_REQUIRED)
     assert_includes check_bundler("4.2.0.dev", CERT_REQUIRED), "newer than the versions tested"
+  end
+
+  # A stand-in Bundler that is first on the load path, as with RUBYLIB.
+  def with_fake_bundler(version)
+    Dir.mktmpdir do |dir|
+      File.write(File.join(dir, "bundler.rb"), "module Bundler; VERSION = #{version.dump}; end\nputs :fake_bundler_loaded\n")
+      yield dir
+    end
+  end
+
+  def test_bundler_found_first_on_the_load_path_is_the_one_checked
+    with_fake_bundler("2.4.22") do |dir|
+      out, err, status = run_ruby(CERT_REQUIRED.merge("RUBYLIB" => dir), Launcher::ENTRY, "--version")
+
+      assert_equal 1, status.exitstatus
+      assert_equal "fake_bundler_loaded\n", out
+      assert_includes err, "refusing to run Bundler 2.4.22 under a required policy"
+    end
+  end
+
+  def test_bundler_loaded_before_the_launcher_is_checked
+    with_fake_bundler("2.4.22") do |dir|
+      _out, err, status = run_ruby(CERT_REQUIRED, "-I#{dir}", "-rbundler", Launcher::ENTRY, "--version")
+
+      assert_equal 1, status.exitstatus
+      assert_includes err, "refusing to run Bundler 2.4.22 under a required policy"
+    end
+  end
+
+  def test_plain_http_is_reported_once_per_host_and_allowed
+    out, err, status = run_prepared(CERT_REQUIRED, <<~RUBY)
+      require "socket"
+      server = TCPServer.new("127.0.0.1", 0)
+      2.times { Gem::Net::HTTP.new("127.0.0.1", server.addr[1]).start.finish }
+      puts "accepted=\#{!server.wait_readable(0.2).nil?}"
+    RUBY
+
+    assert status.success?, err
+    assert_includes out, "accepted=true"
+    assert_equal 1, err.scan("host=127.0.0.1 is not TLS").size
+  end
+
+  def test_failure_stops_kernel_load
+    out, err, status = run_prepared(CERT_REQUIRED, <<~RUBY)
+      require "tempfile"
+      script = Tempfile.new(["app", ".rb"])
+      script.write("puts :app_ran")
+      script.close
+      Launcher.record_failure(Gem::PqTlsPolicy::Violation.new("first"))
+      Kernel.load(script.path)
+    RUBY
+
+    assert_equal 1, status.exitstatus
+    assert_empty out
+    assert_includes err, "TLS policy failure: first"
   end
 
   def test_policy_stays_when_the_environment_changes

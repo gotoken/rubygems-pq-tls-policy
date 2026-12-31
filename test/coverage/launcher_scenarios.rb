@@ -85,3 +85,20 @@ module CoverageScenarios
     c.bundle("install")
   end
 end
+
+module CoverageScenarios
+  # The selected Bundler is supported, but an older one is first on the load path.
+  define("old-bundler-on-load-path", noncompliant: HOSTS.keys) do |c|
+    c.install_local("bundler-2.4.22")
+    c.env["RUBYLIB"] = "#{c.env['GEM_HOME']}/gems/bundler-2.4.22/lib"
+    c.gemfile('"pqfix_base"')
+    c.bundle("lock")
+  end
+
+  define("old-bundler-preloaded", noncompliant: HOSTS.keys) do |c|
+    c.install_local("bundler-2.4.22")
+    c.env["RUBYOPT"] = "-I#{c.env['GEM_HOME']}/gems/bundler-2.4.22/lib -rbundler"
+    c.gemfile('"pqfix_base"')
+    c.bundle("lock")
+  end
+end

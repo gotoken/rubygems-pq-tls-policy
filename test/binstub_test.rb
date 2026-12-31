@@ -3,6 +3,7 @@
 require_relative "test_helper"
 require "open3"
 require "rbconfig"
+require "shellwords"
 require "tmpdir"
 require "rubygems_pq_tls_policy/binstub"
 
@@ -44,6 +45,31 @@ class BinstubTest < Minitest::Test
     end
   end
 
+  def test_refuses_a_file_that_only_mentions_the_marker
+    in_dir do |dir, target|
+      File.write(target, "#!/bin/sh\n# not ours\n#\necho '#{Binstub::MARKER}'\n#{Binstub::MARKER}\n")
+
+      assert_raises(Binstub::Refused) { Binstub.write(dir) }
+    end
+  end
+
+  def test_refuses_an_empty_directory_argument
+    assert_raises(Binstub::Refused) { Binstub.write("") }
+    refute File.exist?("bundle")
+  end
+
+  def test_command_prints_a_shell_safe_path_line
+    Dir.mktmpdir do |parent|
+      dir = File.join(parent, "pq $(bundle) bin")
+      Dir.mkdir(dir)
+      exe = File.expand_path("../exe/pq-bundle-binstub", __dir__)
+      out, _err, status = Open3.capture3(RbConfig.ruby, exe, dir)
+
+      assert status.success?
+      assert_includes out, "export PATH=#{Shellwords.escape(dir)}:\"$PATH\""
+    end
+  end
+
   def test_refuses_a_symbolic_link_even_to_its_own_binstub
     in_dir do |dir, target|
       Dir.mktmpdir do |other|
@@ -67,7 +93,8 @@ class BinstubTest < Minitest::Test
   def test_binstub_does_not_start_bundler_without_the_gem
     in_dir do |dir, target|
       Binstub.write(dir)
-      env = { "GEM_HOME" => dir, "GEM_PATH" => dir, "RUBYOPT" => nil }
+      env = ENV.keys.grep(/\A(BUNDLE_|BUNDLER_|RUBYOPT\z|RUBYLIB\z)/).to_h { |name| [name, nil] }
+        .merge("GEM_HOME" => dir, "GEM_PATH" => dir)
       out, err, status = Open3.capture3(env, RbConfig.ruby, target, "--version")
 
       skip "rubygems-pq-tls-policy is installed as a default gem here" if status.success?
