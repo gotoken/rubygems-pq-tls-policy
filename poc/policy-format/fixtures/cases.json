@@ -23,7 +23,6 @@
           "allowed_algorithms": [
             "2.16.840.1.101.3.4.3.17"
           ],
-          "scope": "leaf",
           "on_mismatch": "reject",
           "on_unavailable": "reject"
         }
@@ -98,21 +97,6 @@
       "valid": false
     },
     {
-      "name": "unknown scope",
-      "policy": {
-        "version": 1,
-        "certificate_signature": {
-          "allowed_algorithms": [
-            "2.16.840.1.101.3.4.3.17"
-          ],
-          "scope": "root",
-          "on_mismatch": "reject",
-          "on_unavailable": "reject"
-        }
-      },
-      "valid": false
-    },
-    {
       "name": "non-string group",
       "policy": {
         "version": 1,
@@ -130,6 +114,67 @@
       "name": "not an object",
       "policy": [],
       "valid": false
+    },
+    {
+      "name": "scope is no longer accepted",
+      "policy": {
+        "version": 1,
+        "certificate_signature": {
+          "allowed_algorithms": [
+            "2.16.840.1.101.3.4.3.17"
+          ],
+          "on_mismatch": "reject",
+          "on_unavailable": "reject",
+          "scope": "leaf"
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "require_authenticated alone",
+      "policy": {
+        "version": 1,
+        "require_authenticated": true
+      },
+      "valid": true
+    },
+    {
+      "name": "require_authenticated false with report-only rules",
+      "policy": {
+        "version": 1,
+        "require_authenticated": false,
+        "key_exchange": {
+          "allowed_groups": [
+            "X25519MLKEM768"
+          ],
+          "on_mismatch": "report",
+          "on_unavailable": "report"
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "require_authenticated false contradicts a rejecting rule",
+      "policy": {
+        "version": 1,
+        "require_authenticated": false,
+        "key_exchange": {
+          "allowed_groups": [
+            "X25519MLKEM768"
+          ],
+          "on_mismatch": "report",
+          "on_unavailable": "reject"
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "require_authenticated must be a boolean",
+      "policy": {
+        "version": 1,
+        "require_authenticated": "yes"
+      },
+      "valid": false
     }
   ],
   "evaluations": [
@@ -146,12 +191,14 @@
         }
       },
       "observed": {
+        "authenticated": "verified",
+        "tls_version": "TLSv1.3",
+        "resumed": false,
         "group": "X25519MLKEM768",
-        "chain_signature_oids": [
-          "1.2.840.113549.1.1.11"
-        ]
+        "leaf_signature_oid": "1.2.840.113549.1.1.11"
       },
       "expected_statuses": {
+        "authentication": "match",
         "key_exchange": "match"
       },
       "expected_decision": "allow"
@@ -169,12 +216,14 @@
         }
       },
       "observed": {
+        "authenticated": "verified",
+        "tls_version": "TLSv1.3",
+        "resumed": false,
         "group": "x25519",
-        "chain_signature_oids": [
-          "1.2.840.113549.1.1.11"
-        ]
+        "leaf_signature_oid": "1.2.840.113549.1.1.11"
       },
       "expected_statuses": {
+        "authentication": "match",
         "key_exchange": "match"
       },
       "expected_decision": "allow"
@@ -192,12 +241,14 @@
         }
       },
       "observed": {
+        "authenticated": "verified",
+        "tls_version": "TLSv1.3",
+        "resumed": false,
         "group": "x25519",
-        "chain_signature_oids": [
-          "1.2.840.113549.1.1.11"
-        ]
+        "leaf_signature_oid": "1.2.840.113549.1.1.11"
       },
       "expected_statuses": {
+        "authentication": "match",
         "key_exchange": "mismatch"
       },
       "expected_decision": "reject"
@@ -215,12 +266,14 @@
         }
       },
       "observed": {
+        "authenticated": "verified",
+        "tls_version": "TLSv1.3",
+        "resumed": false,
         "group": "x25519",
-        "chain_signature_oids": [
-          "1.2.840.113549.1.1.11"
-        ]
+        "leaf_signature_oid": "1.2.840.113549.1.1.11"
       },
       "expected_statuses": {
+        "authentication": "match",
         "key_exchange": "mismatch"
       },
       "expected_decision": "allow"
@@ -238,12 +291,14 @@
         }
       },
       "observed": {
+        "authenticated": "verified",
+        "tls_version": "TLSv1.3",
+        "resumed": false,
         "group": null,
-        "chain_signature_oids": [
-          "1.2.840.113549.1.1.11"
-        ]
+        "leaf_signature_oid": "1.2.840.113549.1.1.11"
       },
       "expected_statuses": {
+        "authentication": "match",
         "key_exchange": "unavailable"
       },
       "expected_decision": "reject"
@@ -261,109 +316,89 @@
         }
       },
       "observed": {
+        "authenticated": "verified",
+        "tls_version": "TLSv1.3",
+        "resumed": false,
         "group": null,
-        "chain_signature_oids": [
-          "1.2.840.113549.1.1.11"
-        ]
+        "leaf_signature_oid": "1.2.840.113549.1.1.11"
       },
       "expected_statuses": {
+        "authentication": "match",
         "key_exchange": "unavailable"
       },
       "expected_decision": "allow"
     },
     {
-      "name": "PQ leaf with classic issuer, leaf scope",
+      "name": "leaf signed with an allowed algorithm",
       "policy": {
         "version": 1,
         "certificate_signature": {
           "allowed_algorithms": [
             "2.16.840.1.101.3.4.3.17"
           ],
-          "scope": "leaf",
           "on_mismatch": "reject",
           "on_unavailable": "reject"
         }
       },
       "observed": {
-        "group": null,
-        "chain_signature_oids": [
-          "2.16.840.1.101.3.4.3.17",
-          "1.2.840.113549.1.1.11"
-        ]
+        "authenticated": "verified",
+        "tls_version": "TLSv1.3",
+        "resumed": false,
+        "group": "X25519MLKEM768",
+        "leaf_signature_oid": "2.16.840.1.101.3.4.3.17"
       },
       "expected_statuses": {
+        "authentication": "match",
         "certificate_signature": "match"
       },
       "expected_decision": "allow"
     },
     {
-      "name": "PQ leaf with classic issuer, chain_all",
+      "name": "leaf signed with RSA",
       "policy": {
         "version": 1,
         "certificate_signature": {
           "allowed_algorithms": [
             "2.16.840.1.101.3.4.3.17"
           ],
-          "scope": "chain_all",
           "on_mismatch": "reject",
           "on_unavailable": "reject"
         }
       },
       "observed": {
-        "group": null,
-        "chain_signature_oids": [
-          "2.16.840.1.101.3.4.3.17",
-          "1.2.840.113549.1.1.11"
-        ]
+        "authenticated": "verified",
+        "tls_version": "TLSv1.3",
+        "resumed": false,
+        "group": "X25519MLKEM768",
+        "leaf_signature_oid": "1.2.840.113549.1.1.11"
       },
       "expected_statuses": {
+        "authentication": "match",
         "certificate_signature": "mismatch"
       },
       "expected_decision": "reject"
     },
     {
-      "name": "classic leaf with PQ issuer, chain_any",
+      "name": "no peer certificate",
       "policy": {
         "version": 1,
         "certificate_signature": {
           "allowed_algorithms": [
             "2.16.840.1.101.3.4.3.17"
           ],
-          "scope": "chain_any",
           "on_mismatch": "reject",
           "on_unavailable": "reject"
         }
       },
       "observed": {
-        "group": null,
-        "chain_signature_oids": [
-          "1.2.840.113549.1.1.11",
-          "2.16.840.1.101.3.4.3.17"
-        ]
-      },
-      "expected_statuses": {
-        "certificate_signature": "match"
-      },
-      "expected_decision": "allow"
-    },
-    {
-      "name": "no peer chain",
-      "policy": {
-        "version": 1,
-        "certificate_signature": {
-          "allowed_algorithms": [
-            "2.16.840.1.101.3.4.3.17"
-          ],
-          "scope": "leaf",
-          "on_mismatch": "reject",
-          "on_unavailable": "reject"
-        }
-      },
-      "observed": {
+        "authenticated": "verified",
+        "tls_version": "TLSv1.3",
+        "resumed": false,
         "group": "X25519MLKEM768",
-        "chain_signature_oids": null
+        "leaf_signature_oid": null
       },
       "expected_statuses": {
+        "authentication": "match",
         "certificate_signature": "unavailable"
       },
       "expected_decision": "reject"
@@ -383,18 +418,19 @@
           "allowed_algorithms": [
             "2.16.840.1.101.3.4.3.17"
           ],
-          "scope": "leaf",
           "on_mismatch": "reject",
           "on_unavailable": "reject"
         }
       },
       "observed": {
+        "authenticated": "verified",
+        "tls_version": "TLSv1.3",
+        "resumed": false,
         "group": "x25519",
-        "chain_signature_oids": [
-          "1.2.840.113549.1.1.11"
-        ]
+        "leaf_signature_oid": "1.2.840.113549.1.1.11"
       },
       "expected_statuses": {
+        "authentication": "match",
         "key_exchange": "mismatch",
         "certificate_signature": "mismatch"
       },
@@ -406,13 +442,240 @@
         "version": 1
       },
       "observed": {
+        "authenticated": "verified",
+        "tls_version": "TLSv1.3",
+        "resumed": false,
         "group": "x25519",
-        "chain_signature_oids": [
-          "1.2.840.113549.1.1.11"
-        ]
+        "leaf_signature_oid": "1.2.840.113549.1.1.11"
       },
-      "expected_statuses": {},
+      "expected_statuses": {
+        "authentication": "match"
+      },
       "expected_decision": "allow"
+    },
+    {
+      "name": "unverified peer, rule can reject: rejected although the rule matches",
+      "policy": {
+        "version": 1,
+        "key_exchange": {
+          "allowed_groups": [
+            "X25519MLKEM768"
+          ],
+          "on_mismatch": "reject",
+          "on_unavailable": "reject"
+        }
+      },
+      "observed": {
+        "authenticated": "unverified",
+        "tls_version": "TLSv1.3",
+        "resumed": false,
+        "group": "X25519MLKEM768",
+        "leaf_signature_oid": "1.2.840.113549.1.1.11"
+      },
+      "expected_statuses": {
+        "authentication": "mismatch",
+        "key_exchange": "match"
+      },
+      "expected_decision": "reject"
+    },
+    {
+      "name": "unverified peer, report-only rules: allowed and marked",
+      "policy": {
+        "version": 1,
+        "key_exchange": {
+          "allowed_groups": [
+            "X25519MLKEM768"
+          ],
+          "on_mismatch": "report",
+          "on_unavailable": "report"
+        }
+      },
+      "observed": {
+        "authenticated": "unverified",
+        "tls_version": "TLSv1.3",
+        "resumed": false,
+        "group": "X25519MLKEM768",
+        "leaf_signature_oid": "1.2.840.113549.1.1.11"
+      },
+      "expected_statuses": {
+        "authentication": "mismatch",
+        "key_exchange": "match"
+      },
+      "expected_decision": "allow"
+    },
+    {
+      "name": "unverified peer, require_authenticated",
+      "policy": {
+        "version": 1,
+        "require_authenticated": true
+      },
+      "observed": {
+        "authenticated": "unverified",
+        "tls_version": "TLSv1.3",
+        "resumed": false,
+        "group": "X25519MLKEM768",
+        "leaf_signature_oid": "1.2.840.113549.1.1.11"
+      },
+      "expected_statuses": {
+        "authentication": "mismatch"
+      },
+      "expected_decision": "reject"
+    },
+    {
+      "name": "authentication unknown, rule can reject",
+      "policy": {
+        "version": 1,
+        "certificate_signature": {
+          "allowed_algorithms": [
+            "2.16.840.1.101.3.4.3.17"
+          ],
+          "on_mismatch": "report",
+          "on_unavailable": "reject"
+        }
+      },
+      "observed": {
+        "authenticated": "unavailable",
+        "tls_version": "TLSv1.3",
+        "resumed": false,
+        "group": "X25519MLKEM768",
+        "leaf_signature_oid": "2.16.840.1.101.3.4.3.17"
+      },
+      "expected_statuses": {
+        "authentication": "unavailable",
+        "certificate_signature": "match"
+      },
+      "expected_decision": "reject"
+    },
+    {
+      "name": "authentication unknown, no requirement",
+      "policy": {
+        "version": 1
+      },
+      "observed": {
+        "authenticated": "unavailable",
+        "tls_version": "TLSv1.3",
+        "resumed": false,
+        "group": "X25519MLKEM768",
+        "leaf_signature_oid": "1.2.840.113549.1.1.11"
+      },
+      "expected_statuses": {
+        "authentication": "unavailable"
+      },
+      "expected_decision": "allow"
+    },
+    {
+      "name": "full handshake: everything observed in this handshake",
+      "policy": {
+        "version": 1,
+        "key_exchange": {
+          "allowed_groups": [
+            "X25519MLKEM768"
+          ],
+          "on_mismatch": "reject",
+          "on_unavailable": "reject"
+        },
+        "certificate_signature": {
+          "allowed_algorithms": [
+            "2.16.840.1.101.3.4.3.17"
+          ],
+          "on_mismatch": "report",
+          "on_unavailable": "report"
+        }
+      },
+      "observed": {
+        "authenticated": "verified",
+        "tls_version": "TLSv1.3",
+        "resumed": false,
+        "group": "X25519MLKEM768",
+        "leaf_signature_oid": "1.2.840.113549.1.1.11"
+      },
+      "expected_statuses": {
+        "authentication": "match",
+        "key_exchange": "match",
+        "certificate_signature": "mismatch"
+      },
+      "expected_decision": "allow",
+      "expected_observed_in": {
+        "authentication": "this_handshake",
+        "key_exchange": "this_handshake",
+        "certificate_signature": "this_handshake"
+      }
+    },
+    {
+      "name": "TLS 1.3 resumed: new key exchange, old certificate",
+      "policy": {
+        "version": 1,
+        "key_exchange": {
+          "allowed_groups": [
+            "X25519MLKEM768"
+          ],
+          "on_mismatch": "reject",
+          "on_unavailable": "reject"
+        },
+        "certificate_signature": {
+          "allowed_algorithms": [
+            "2.16.840.1.101.3.4.3.17"
+          ],
+          "on_mismatch": "report",
+          "on_unavailable": "report"
+        }
+      },
+      "observed": {
+        "authenticated": "verified",
+        "tls_version": "TLSv1.3",
+        "resumed": true,
+        "group": "X25519MLKEM768",
+        "leaf_signature_oid": "1.2.840.113549.1.1.11"
+      },
+      "expected_statuses": {
+        "authentication": "match",
+        "key_exchange": "match",
+        "certificate_signature": "mismatch"
+      },
+      "expected_decision": "allow",
+      "expected_observed_in": {
+        "authentication": "original_handshake",
+        "key_exchange": "this_handshake",
+        "certificate_signature": "original_handshake"
+      }
+    },
+    {
+      "name": "TLS 1.2 resumed: nothing is new",
+      "policy": {
+        "version": 1,
+        "key_exchange": {
+          "allowed_groups": [
+            "x25519"
+          ],
+          "on_mismatch": "reject",
+          "on_unavailable": "reject"
+        },
+        "certificate_signature": {
+          "allowed_algorithms": [
+            "2.16.840.1.101.3.4.3.17"
+          ],
+          "on_mismatch": "report",
+          "on_unavailable": "report"
+        }
+      },
+      "observed": {
+        "authenticated": "verified",
+        "tls_version": "TLSv1.2",
+        "resumed": true,
+        "group": "x25519",
+        "leaf_signature_oid": "1.2.840.113549.1.1.11"
+      },
+      "expected_statuses": {
+        "authentication": "match",
+        "key_exchange": "match",
+        "certificate_signature": "mismatch"
+      },
+      "expected_decision": "allow",
+      "expected_observed_in": {
+        "authentication": "original_handshake",
+        "key_exchange": "original_handshake",
+        "certificate_signature": "original_handshake"
+      }
     }
   ]
 }
