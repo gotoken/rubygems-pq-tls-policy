@@ -203,17 +203,34 @@ class PolicyTest < Minitest::Test
     end
   end
 
-  def test_prepended_and_extended_connection_is_checked_once
+  def test_prepended_then_extended_connection_is_checked_once
+    base = Class.new(FakeHTTP)
+    base.prepend(Gem::PqTlsPolicy::PerConnectionCheck)
+    http = base.new(FakeSocket.new("X25519MLKEM768"))
+    Gem::PqTlsPolicy.extend_net_http_connection!(http)
+    http.extend(Gem::PqTlsPolicy::PerConnectionCheck)
+
+    assert_checked_once_per_connect(http)
+  end
+
+  def test_extended_then_prepended_connection_is_checked_once
+    # The library never does this, and TruffleRuby's `super` recurses forever
+    # when one module is extended first and prepended afterwards.
+    skip "TruffleRuby cannot run this module order" if RUBY_ENGINE == "truffleruby"
+
+    base = Class.new(FakeHTTP)
+    http = base.new(FakeSocket.new("X25519MLKEM768"))
+    http.extend(Gem::PqTlsPolicy::PerConnectionCheck)
+    base.prepend(Gem::PqTlsPolicy::PerConnectionCheck)
+
+    assert_checked_once_per_connect(http)
+  end
+
+  def assert_checked_once_per_connect(http)
     with_env(
       "RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY" => "pq_required",
       "RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_TRACE" => "1"
     ) do
-      base = Class.new(FakeHTTP)
-      http = base.new(FakeSocket.new("X25519MLKEM768"))
-      # Extend before prepending so that both copies stay in the ancestors.
-      http.extend(Gem::PqTlsPolicy::PerConnectionCheck)
-      base.prepend(Gem::PqTlsPolicy::PerConnectionCheck)
-
       _out, err = capture_io do
         http.send(:connect)
         http.send(:connect)
@@ -223,7 +240,7 @@ class PolicyTest < Minitest::Test
       assert_equal 2, http.connect_calls
     end
   end
-
+  private :assert_checked_once_per_connect
 
   def test_allowed_group_is_matched_case_insensitively
     with_env(

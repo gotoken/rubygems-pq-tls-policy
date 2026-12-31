@@ -130,7 +130,7 @@ class InstallTest < Minitest::Test
 
   def test_https_pool_is_extended_without_vendored_net_http
     out = run_ruby(CERT_REQUIRED, <<~RUBY)
-      had_vendored = vendored?
+      had_vendored = !!vendored?
       policy_stub(:vendored_net_http) { nil }
       Gem::PqTlsPolicy.install!
       p [pool_patched?, had_vendored && checked?(Gem::Net::HTTP)]
@@ -192,6 +192,7 @@ class InstallTest < Minitest::Test
   end
 
   def test_late_load_warns_once_when_bundler_is_already_fetching
+    require_vendored_net_http
     err = load_plugin(<<~RUBY)
       module Bundler
         VERSION = "2.5.0"
@@ -205,6 +206,7 @@ class InstallTest < Minitest::Test
   end
 
   def test_no_late_load_warning_while_fetcher_is_not_loaded
+    require_vendored_net_http
     err = load_plugin(<<~RUBY)
       module Bundler
         VERSION = "2.5.0"
@@ -253,6 +255,13 @@ class InstallTest < Minitest::Test
 
   private
 
+  # Without it, any loaded Bundler gets the "not covered" warning instead.
+  def require_vendored_net_http
+    return if run_ruby({}, "p !!vendored?") == "true\n"
+
+    skip "no vendored Gem::Net::HTTP"
+  end
+
   def unsupported_message(engine)
     run_ruby(KEY_REQUIRED, <<~RUBY)
       if OpenSSL::SSL::SSLSocket.method_defined?(:group)
@@ -274,7 +283,6 @@ class InstallTest < Minitest::Test
       require "rubygems_plugin"
       Gem::PqTlsPolicy.install_if_enabled_for_plugin!
     RUBY
-    skip "no vendored Gem::Net::HTTP" if run_ruby({}, "p !!vendored?") != "true\n"
     run_ruby(env, script, stream: :err)
   end
 
