@@ -23,7 +23,7 @@ Build the gem for `--policy-gem` with
 event timeline, `--preload FILE`
 adds it to `RUBYOPT`, `--policy-gem FILE` installs the gem into the cold
 `GEM_HOME` (its executables are on `PATH`), `--variant`, `--policy`,
-`--cert ML-DSA-44`, `--timeout`, `--work DIR` (keeps logs) and `--verbose`.
+`--cert ML-DSA-44`, `--skip`, `--timeout`, `--work DIR` (keeps logs) and `--verbose`.
 
 Each scenario starts with an empty `HOME`, `GEM_HOME` and `BUNDLE_USER_HOME`.
 Standard output has one JSON result per scenario and variant; the table goes to
@@ -63,7 +63,7 @@ certificate, the noncompliant one an EC certificate.
 | `remote-fetcher` | `Gem::RemoteFetcher` used by an application |
 | `connection-reuse` | several requests on one connection, one report |
 | `unrelated-traffic` | the application's own `::Net::HTTP` and OpenSSL connections to classic servers are neither reported nor blocked |
-| `auth-source-credentials`, `auth-401` | credentials in the source URL; the password appears in no output or log |
+| `auth-source-credentials`, `auth-401` | a source URL with credentials; credentials are not reported |
 
 `requests_per_handshake` in a result tells handshakes apart from requests on a
 reused connection.
@@ -82,6 +82,12 @@ A failure can be a real gap in the policy, not a broken scenario.
 A trace line with `local_port=N` is matched to the server's accept with that
 peer port, in log order if a port is reused. Lines without it are matched by
 counts; the result's `matching` field says which was used.
+
+## Recorded results
+
+`script/coverage-matrix` runs the scenarios in every policy mode with stock
+`bundle`, installed plugin auto-loading and `RUBYOPT` preload, and writes
+summaries to `results/`. The credential scenarios are run separately.
 
 ## Files
 

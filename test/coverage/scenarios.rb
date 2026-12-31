@@ -283,7 +283,7 @@ module CoverageScenarios
       FileUtils.mkdir_p(work)
       certs = generate_certs("#{work}/certs", options[:cert])
       repo = CoverageRepo.build("#{work}/repo", bundler_gems_dir: ENV["BUNDLER_GEMS_DIR"])
-      selected = names.map { |name| scenarios.fetch(name) }
+      selected = (names - options[:skip]).map { |name| scenarios.fetch(name) }
       # Certificate scenarios set their own policy, so they run once.
       selected.reject!(&:cert) unless options[:policy] == "enforce"
       results = selected.flat_map do |scenario|
@@ -303,7 +303,7 @@ module CoverageScenarios
 
   def self.parse(argv)
     options = { entry: "bundle", gem_entry: "gem", ruby_entry: "ruby", timeline: false, variants: %w[compliant noncompliant], policy: "enforce",
-      cert: "EC", timeout: 90, preload: nil, policy_gem: nil, work: nil, verbose: false }
+      cert: "EC", timeout: 90, skip: [], preload: nil, policy_gem: nil, work: nil, verbose: false }
     OptionParser.new do |o|
       o.banner = "usage: test/coverage/run [options] [SCENARIO...|all]"
       o.on("--entry CMD", "replaces `bundle`") { |v| options[:entry] = v }
@@ -315,6 +315,7 @@ module CoverageScenarios
       o.on("--variant NAME", "compliant or noncompliant (default: both)") { |v| options[:variants] = [v] }
       o.on("--policy MODE", MODES.keys, "#{MODES.keys.join(', ')} (default: enforce)") { |v| options[:policy] = v }
       o.on("--cert ALG", "EC (default) or ML-DSA-44 etc.") { |v| options[:cert] = v }
+      o.on("--skip LIST", "comma separated scenario names to leave out") { |v| options[:skip] = v.split(",") }
       o.on("--timeout SEC", Integer) { |v| options[:timeout] = v }
       o.on("--work DIR", "keep logs here") { |v| options[:work] = File.expand_path(v) }
       o.on("--verbose", "print client output of failed scenarios") { options[:verbose] = true }
