@@ -16,7 +16,7 @@ TruffleRuby was not tested.
 
 ## Connection paths
 
-| Path | Opened by | Connection owner | Class | Seen by the current `HTTPSPool` hook |
+| Path | Opened by | Connection owner | Class | Seen by the 2.0.0 `HTTPSPool` hook |
 | --- | --- | --- | --- | --- |
 | Every `gem` request: index, gemspec, `.gem`, push | `Gem::RemoteFetcher` → `Gem::Request` | `Gem::Request::HTTPSPool` (size 1) | `Gem::Net::HTTP` | yes |
 | `.gem` downloads in `bundle` | `Bundler::Fetcher::GemRemoteFetcher` | `HTTPSPool` | `Gem::Net::HTTP` | yes, if the plugin is loaded |
@@ -40,6 +40,8 @@ flowchart LR
   direct --> c
 ```
 
+Version 2.1.0 moves the hook to `Gem::Net::HTTP#connect`, the point all of these share.
+
 `bundle` metadata requests use `/versions` and `/info/<gem>` (specs indexes as fallback).
 
 **`Gem::CompactIndexClient` (RubyGems 4.1.4).** `gem fetch`, `install`, `list`, `search`, `outdated` and `update` use it through `Gem::Source`, with `Gem::CompactIndexClient::HTTPFetcher` → `Gem::RemoteFetcher`, so these requests pass `HTTPSPool`. RubyGems 4.0.x has no such class; its `gem` commands read `specs.4.8.gz` instead. Bundler 4.1.4 uses the same client class with its own fetcher. The "latest bundler" notice reads the local cache only; no connection was observed for it.
@@ -62,13 +64,14 @@ Observed with the built gem installed and no `RUBYOPT`; the same on all three ru
 | `bundle install`, lockfile, gems missing | yes | **after** all metadata requests; before downloads |
 | `bundle install`, lockfile, all present | none | not loaded |
 | `bundle install`, no lockfile, all present | yes | after metadata |
+| `bundle install` with a custom `path` (seen on 4.1.4 and 4.0.20) | yes | **never** |
 | `bundle update` | yes | after metadata |
 | `bundle lock` with up-to-date lockfile | none | not loaded |
 | `bundle lock` (no lockfile or `--update`), `outdated`, `doctor ssl` | yes | **never** |
 
 `Bundler::Installer#run` calls `setup_domain!` (network) and only then `load_plugins`.
 
-`RUBYOPT=-r/absolute/path/lib/rubygems_plugin.rb` loads the plugin first in every Ruby process seen (checked on 4.1.4): `gem`, all `bundle` commands above, and the `extconf.rb` subprocess of a native extension build. It also survives Bundler's re-exec into another version. But loading is not coverage: the Bundler metadata and `doctor` paths marked **no** above stay unchecked. An invalid policy also aborts every one of those Ruby processes. Processes that ignore `RUBYOPT` or disable RubyGems were not tested.
+`RUBYOPT=-r/absolute/path/lib/rubygems_plugin.rb` loads the plugin first in every Ruby process seen (checked on 4.1.4): `gem`, all `bundle` commands above, and the `extconf.rb` subprocess of a native extension build. It also survives Bundler's re-exec into another version. With the 2.0.0 hook, the paths marked **no** above still stay unchecked. An invalid policy also aborts every one of those Ruby processes. Processes that ignore `RUBYOPT` or disable RubyGems were not tested.
 
 On JRuby 10.1.3.1 (jruby-openssl 0.19.4) `SSLSocket#group` is missing, so an installed plugin with `pq_required` key exchange aborts when loaded: in `bundle install`, that is after the metadata has already been fetched.
 

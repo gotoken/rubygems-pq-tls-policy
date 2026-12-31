@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 2.1.0 - UNRELEASED
+
+- Check Bundler's metadata requests (compact index) as well as gem downloads, on RubyGems 3.5 or newer with Bundler 2.5 or newer. Connections that were unchecked before can now be rejected.
+- Move the hook to RubyGems' private `Gem::Net::HTTP`; older RubyGems keeps the HTTPS pool hook.
+- Warn when Bundler loads the policy after fetching metadata, or when Bundler cannot be fully covered, and document preloading with `RUBYOPT`.
+- Match `RUBYGEMS_GEM_SERVER_TLS_ALLOWED_GROUPS` case-insensitively. OpenSSL reports the classic group as `x25519`, so `X25519` never matched.
+- Explain in the error message that the key exchange policy is not available on JRuby.
+- Report `peer_sigalg`, the RubyGems net-http copy, and the availability of each policy in the diagnostic.
+- Test on Ruby 4.1.0, Ruby 4.0.10, JRuby 10.1.3.1 and TruffleRuby 40.1.1, with a fixed expected result for each runtime.
+- Document HTTPS connection paths, TLS observability per runtime, and API gaps.
+
 ## 2.0.0 - 2026-05-31
 
 - Lower gem install requirements to Ruby 2.7 or newer and RubyGems 2.3.0 or newer.
