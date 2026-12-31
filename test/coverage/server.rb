@@ -23,6 +23,9 @@ class CoverageServer
   def run
     servers = @config.fetch("listeners").map do |listener|
       tcp = TCPServer.new(listener.fetch("bind", "127.0.0.1"), listener.fetch("port"))
+      # "plain": true is a listener without TLS; it logs accepts and requests.
+      next [tcp, listener, nil, nil] if listener["plain"]
+
       [tcp, listener, context(listener), listener["groups_after"] && context(listener.merge(listener["groups_after"]))]
     end
     threads = servers.map { |server| Thread.new { accept_loop(*server) } }
@@ -65,6 +68,8 @@ class CoverageServer
   end
 
   def handle(socket, conn, listener, context)
+    return serve(socket, conn, listener) unless context
+
     ssl = OpenSSL::SSL::SSLSocket.new(socket, context)
     ssl.sync_close = true
     begin

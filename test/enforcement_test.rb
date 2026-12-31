@@ -18,6 +18,10 @@ class EnforcementTest < Minitest::Test
     require "tempfile"
     require "rubygems/remote_fetcher"
 
+    # RubyGems older than 3.5 has no copy of net-http and uses ::Net::HTTP.
+    VENDORED = defined?(Gem::Net::HTTP) && !(defined?(::Net::HTTP) && Gem::Net::HTTP.equal?(::Net::HTTP))
+    HTTP = VENDORED ? Gem::Net::HTTP : (require "net/http"; ::Net::HTTP)
+
     def certificate(name, digest, issuer = nil, issuer_key = nil)
       key = OpenSSL::PKey::RSA.new(2048)
       cert = OpenSSL::X509::Certificate.new
@@ -84,8 +88,10 @@ class EnforcementTest < Minitest::Test
       list
     end
 
+    # A connection made without RubyGems. Only the copy of net-http is hooked.
     def client(port, tls: true)
-      http = Gem::Net::HTTP.new("localhost", port, nil)
+      abort "SKIP: ::Net::HTTP is never patched" unless VENDORED
+      http = HTTP.new("localhost", port, nil)
       if tls
         http.use_ssl = true
         http.cert_store = OpenSSL::X509::Store.new
@@ -126,23 +132,40 @@ class EnforcementTest < Minitest::Test
   OLD_RUBYGEMS = <<~RUBY
     def (Gem::PqTlsPolicy).vendored_net_http; nil; end
     #{PLUGIN}
-    abort "class was patched" if Gem::Net::HTTP.ancestors.include?(Gem::PqTlsPolicy::PerConnectionCheck)
+    abort "class was patched" if HTTP.ancestors.include?(Gem::PqTlsPolicy::PerConnectionCheck)
   RUBY
 
   def run_ruby(env, setup, body)
     clean = ENV.keys.grep(/\A(RUBYGEMS_GEM_SERVER_TLS_|BUNDLE|RUBY(OPT|LIB)\z)/).to_h { |key| [key, nil] }
     out, err, status = Open3.capture3(clean.merge(env), RbConfig.ruby, "-I", LIB, "-e", PRELUDE + setup + body)
-    skip "no vendored Gem::Net::HTTP" if err.include?("uninitialized constant Gem::Net")
+    skip err.lines.first.chomp if err.start_with?("SKIP")
+    skip "the launcher needs Gem::Net::HTTP" if setup == LAUNCHER && err.include?(NO_VENDORED_NET_HTTP)
     [out, err, status]
   end
 
-  HOOKS = { "plugin" => PLUGIN, "launcher" => LAUNCHER, "old RubyGems" => OLD_RUBYGEMS }.freeze
+  # Yields what each way of installing the check printed. The launcher is
+  # left out where it refuses to run.
+  def each_hook(env, body)
+    HOOKS.each do |hook, setup|
+      next if setup == LAUNCHER && !launcher_available?
+
+      yield hook, *run_ruby(env, setup, body)
+    end
+  end
+
+  def launcher_available?
+    require "rubygems/request"
+    !Gem::PqTlsPolicy.send(:vendored_net_http).nil?
+  end
+
+  NO_VENDORED_NET_HTTP = "this RubyGems has no Gem::Net::HTTP"
+  # The launcher refuses a required policy where RubyGems has no copy of net-http.
+  HOOKS = { "plugin" => PLUGIN, "old RubyGems" => OLD_RUBYGEMS, "launcher" => LAUNCHER }.freeze
 
   # --- plain HTTP
 
   def test_plain_http_source_is_refused_before_the_tcp_connection
-    HOOKS.each do |hook, setup|
-      out, = run_ruby(REQUIRED, setup, <<~'RUBY')
+    each_hook(REQUIRED, <<~'RUBY') do |hook, out, err, _status|
         port = serve("plain")
         fetch("http://localhost:#{port}/specs.4.8.gz")
         puts "events=#{events.inspect}"
@@ -154,8 +177,7 @@ class EnforcementTest < Minitest::Test
   end
 
   def test_redirect_to_plain_http_is_refused_before_the_tcp_connection
-    HOOKS.each do |hook, setup|
-      out, = run_ruby(REQUIRED, setup, <<~'RUBY')
+    each_hook(REQUIRED, <<~'RUBY') do |hook, out, err, _status|
         plain = serve("plain")
         tls = serve("a", A) { |_path| "HTTP/1.1 302 Found\r\nLocation: http://localhost:#{plain}/moved\r\nContent-Length: 0\r\n\r\n" }
         fetch("https://localhost:#{tls}/gems/x.gem")
@@ -169,8 +191,7 @@ class EnforcementTest < Minitest::Test
   end
 
   def test_plain_http_is_reported_once_per_host_and_allowed_when_observing
-    HOOKS.each do |hook, setup|
-      out, err, = run_ruby(OBSERVE, setup, <<~'RUBY')
+    each_hook(OBSERVE, <<~'RUBY') do |hook, out, err, _status|
         port = serve("plain")
         2.times { fetch("http://localhost:#{port}/x") }
       RUBY
@@ -194,11 +215,16 @@ class EnforcementTest < Minitest::Test
           upstream = TCPSocket.new("127.0.0.1", target.split(":").last.to_i)
           downstream.write("HTTP/1.1 200 Connection established\r\n\r\n")
           [[downstream, upstream], [upstream, downstream]].each do |from, to|
-            Thread.new { IO.copy_stream(from, to) rescue nil }
+            Thread.new do
+              loop { to.write(from.readpartial(16_384)) }
+            rescue IOError, SystemCallError
+              to.close rescue nil
+            end
           end
         end
       end
-      http = Gem::Net::HTTP.new("localhost", origin, "127.0.0.1", proxy.addr[1])
+      abort "SKIP: ::Net::HTTP is never patched" unless VENDORED
+      http = HTTP.new("localhost", origin, "127.0.0.1", proxy.addr[1])
       http.use_ssl = true
       http.cert_store = OpenSSL::X509::Store.new.add_cert(CA)
       attempt { http.start { http.get("/x") } }
@@ -226,8 +252,7 @@ class EnforcementTest < Minitest::Test
   # --- one check per connection, also on older RubyGems
 
   def test_each_tls_connection_is_checked_once
-    HOOKS.each do |hook, setup|
-      out, err, = run_ruby(REQUIRED.merge("RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_TRACE" => "1"), setup, <<~'RUBY')
+    each_hook(REQUIRED.merge("RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_TRACE" => "1"), <<~'RUBY') do |hook, out, err, _status|
         port = serve("a", A)
         fetcher = Gem::RemoteFetcher.new
         2.times { attempt { fetcher.fetch_path("https://localhost:#{port}/x") } }
@@ -244,8 +269,7 @@ class EnforcementTest < Minitest::Test
   # --- authentication
 
   def test_gemrc_ssl_verify_mode_none_is_rejected_before_any_request
-    HOOKS.each do |hook, setup|
-      out, = run_ruby(REQUIRED, setup, <<~'RUBY')
+    each_hook(REQUIRED, <<~'RUBY') do |hook, out, err, _status|
         Gem.configuration.instance_variable_set(:@ssl_verify_mode, 0) # as :ssl_verify_mode: 0 in gemrc
         port = serve("a", A)
         fetch("https://localhost:#{port}/x")

@@ -60,8 +60,14 @@ module CoverageScenarios
   # that must not show up in any output. via: the command the client runs
   # (:bundle, :gem or :ruby); --entry only replaces :bundle. old_bundler_gap:
   # the handshakes an older Bundler leaves unreported when only observing.
+  # plain: hosts that also listen without TLS on port 80; a required policy
+  # must not connect to them. unauthenticated: the client switches
+  # verification off. combined: both policies are required, and the
+  # noncompliant server fails both. refused: a required policy must stop the
+  # command before any connection. warning: a line a policy must print once, by :enforce and :observe.
   Scenario = Struct.new(:name, :variants, :listeners, :noncompliant, :succeeded, :cert, :offline, :reuse,
-    :unrelated, :secret, :via, :old_bundler_gap, :run, keyword_init: true)
+    :unrelated, :secret, :via, :old_bundler_gap, :plain, :unauthenticated, :combined, :refused, :warning,
+    :run, keyword_init: true)
   EXIT_ZERO = ->(statuses, _output) { statuses.all?(&:zero?) }
   # `bundle outdated` exits 1 when it finds something.
   OUTDATED = ->(statuses, output) { statuses == [1] && output.match?(/pqfix_multi\s+1\.0\.0\s+2\.0\.0/) }
@@ -304,6 +310,7 @@ module CoverageScenarios
   end
 
   require_relative "embedded"
+  require_relative "boundary_scenarios"
 
   def self.main(argv)
     options = parse(argv)
@@ -318,7 +325,7 @@ module CoverageScenarios
       repo = CoverageRepo.build("#{work}/repo", bundler_gems_dir: ENV["BUNDLER_GEMS_DIR"])
       selected = (names - options[:skip]).map { |name| scenarios.fetch(name) }
       # Certificate scenarios set their own policy, so they run once.
-      selected.reject!(&:cert) unless options[:policy] == "enforce"
+      selected.reject! { |scenario| scenario.cert || scenario.combined } unless options[:policy] == "enforce"
       results = selected.flat_map do |scenario|
         name = scenario.name
         (scenario.variants & options[:variants]).map do |variant|
@@ -399,10 +406,13 @@ module CoverageScenarios
   def self.start_server(dir, log, repo, certs, scenario, noncompliant)
     listeners = HOSTS.map do |name, address|
       classic = noncompliant.include?(name)
-      cert = certs[scenario.cert ? (classic ? "classic" : "mldsa") : "default"]
+      cert = certs[scenario.cert || scenario.combined ? (classic ? "classic" : "mldsa") : "default"]
       { "name" => name, "bind" => address, "port" => 443, "root" => repo, "cert" => cert["cert"],
         "key" => cert["key"], "groups" => classic && !scenario.cert ? NONCOMPLIANT : COMPLIANT }
         .merge(scenario.listeners.fetch(name, {}))
+    end
+    listeners += Array(scenario.plain).map do |name|
+      { "name" => "plain:#{name}", "bind" => HOSTS.fetch(name), "port" => 80, "root" => repo, "plain" => true }
     end
     File.write("#{dir}/server.json", JSON.generate("log" => log, "listeners" => listeners))
     pid = spawn({ "RUBYOPT" => nil }, RbConfig.ruby, "#{__dir__}/server.rb", "#{dir}/server.json",
@@ -436,7 +446,8 @@ module CoverageScenarios
     }
     env.merge!(MODES.fetch(options[:policy]))
     env[CERT_ENV] = "pq_#{scenario.cert}" if scenario.cert
-    env[CERT_TRACE_ENV] = "1" if scenario.cert
+    env[CERT_ENV] = "pq_required" if scenario.combined
+    env[CERT_TRACE_ENV] = "1" if scenario.cert || scenario.combined
     preloads = [options[:preload]]
     if options[:timeline]
       env["COVERAGE_PROBE"] = "#{dir}/probe.log"
@@ -474,7 +485,11 @@ module CoverageScenarios
 
     # Only observing never stops an older Bundler.
     observing = %w[observe trace-cert].include?(mode)
-    if scenario.name.start_with?("old-bundler") && mode != "none" && !observing
+    if scenario.refused && enforce
+      outcome = succeeded ? "succeeded" : "refused"
+      checks["refused"] = !succeeded && output.match?(REFUSAL)
+      checks["no_connection"] = !server_log.include?('"accept"')
+    elsif scenario.name.start_with?("old-bundler") && mode != "none" && !observing
       # Either covered like any other run, or refused without unchecked requests.
       outcome = succeeded ? "covered" : "refused"
       checks["refusal_message"] = output.match?(REFUSAL) unless succeeded
@@ -490,7 +505,8 @@ module CoverageScenarios
     checks["messages"] = our_lines(output) == expected_lines(context, options) if mode == "none"
     checks["declared_command"] = context.commands.uniq == [scenario.via]
     traits_checks(scenario, variant, server_log, output, context, comparison, checks)
-    if !scenario.offline && comparison["handshakes"].zero? && comparison["failed_handshakes"].zero? && outcome != "refused"
+    boundary_checks(scenario, enforce, mode, server_log, output, comparison, checks)
+    if !scenario.offline && !(scenario.plain && enforce) && comparison["handshakes"].zero? && comparison["failed_handshakes"].zero? && outcome != "refused"
       checks["server_contacted"] = false
     end
     pass = checks.values.all?
@@ -550,6 +566,37 @@ module CoverageScenarios
         scenario.unrelated.all? { |name| server_log.include?("\"listener\":\"#{name}\",\"method\"") }
     end
     checks["secret_absent"] = leaks(context.dir, scenario.secret).empty? if scenario.secret
+  end
+
+  # What the scenarios about plain HTTP, authentication, combined policies
+  # and warnings add to the ordinary checks.
+  def self.boundary_checks(scenario, enforce, mode, server_log, output, comparison, checks)
+    reporting = mode != "none"
+    if scenario.plain
+      plain = server_log.lines.grep(/"listener":"plain:/)
+      if enforce
+        checks["no_plain_connection"] = plain.empty?
+        checks["plain_http_message"] = output.include?("would be contacted without TLS")
+      else
+        checks["plain_request_served"] = plain.any? { |line| line.include?('"request"') }
+        warnings = output.lines.grep(/is not TLS; the TLS policy does not apply/)
+        checks["plain_warning_once_per_host"] = warnings.size == (reporting ? scenario.plain.size : 0)
+      end
+    end
+    if scenario.unauthenticated && reporting
+      checks["never_claims_authentication"] = output.include?("authenticated=false") &&
+        !output.include?("authenticated=true")
+      if enforce
+        checks["authentication_message"] = output.include?("TLS authentication policy violation")
+        checks["no_request"] = comparison["requests"].zero?
+      end
+    end
+    if scenario.combined && comparison["requests"].zero?
+      checks["both_checks_named"] = output.match?(/failed 2 checks: \(1\) .*key exchange policy violation.* \(2\) .*certificate signature policy violation/)
+      checks["both_traces"] = output.match?(/group="X25519" authenticated=true/i) && output.include?("cert_pq=false")
+    end
+    expected = scenario.warning && scenario.warning[enforce ? :enforce : :observe]
+    checks["warning_once"] = output.scan(expected).size == 1 if expected && reporting
   end
 
   # Files other than the Gemfile and lockfile, which hold the source URL by

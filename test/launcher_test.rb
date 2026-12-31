@@ -113,6 +113,8 @@ class LauncherTest < Minitest::Test
   end
 
   def test_newer_bundler_is_refused_under_a_required_policy
+    skip "this RubyGems has no Gem::Net::HTTP" unless guards_available?
+
     error = assert_raises(Gem::PqTlsPolicy::UnsupportedRuntime) { check_bundler("4.1.5", CERT_REQUIRED) }
     assert_includes error.message, "Bundler 4.1.5 is newer than the versions tested with this policy (2.5.0 to 4.1.4)"
   end
