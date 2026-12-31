@@ -147,7 +147,6 @@ class BoundariesTest < Minitest::Test
   UNAUTHENTICATED = {
     "certificate verification is switched off" => { verify_mode: 0 },
     "certificate verification is switched off " => { verify_mode: nil },
-    "hostname verification is switched off" => { verify_hostname: false },
     "certificate verification failed (verify_result=18)" => { verify_result: 18 }
   }.freeze
 
@@ -164,10 +163,19 @@ class BoundariesTest < Minitest::Test
     end
   end
 
-  def test_hostname_verification_switched_off_on_the_client_object_is_unauthenticated
+  def test_hostname_verification_switched_off_is_unauthenticated
     error, = connect({ "KEY_EXCHANGE_POLICY" => "pq_required" }) { |http| http.verify_hostname = false }
 
     assert_includes error.message, "authenticated=false: hostname verification is switched off"
+  end
+
+  # net-http clears the context's flag for an IP address and still verifies.
+  def test_context_flag_alone_does_not_mean_hostname_verification_is_off
+    error, err, = connect({ "KEY_EXCHANGE_POLICY" => "pq_required", "KEY_EXCHANGE_TRACE" => "1" },
+      Socket.new(verify_hostname: false), address: "127.0.0.1")
+
+    assert_nil error
+    assert_includes err, " authenticated=true"
   end
 
   def test_foreign_verify_callback_is_unknown_and_rejected_when_required

@@ -25,7 +25,9 @@ module Gem
         unless mode.is_a?(Integer) && (mode & VERIFY_PEER) != 0
           return State.new("false", "certificate verification is switched off")
         end
-        if hostname_verification_off?(http) || hostname_verification_off?(context)
+        # Asked of the client object: net-http clears the context's flag for
+        # an IP address and still checks the certificate against the address.
+        if http.respond_to?(:verify_hostname) && http.verify_hostname == false
           return State.new("false", "hostname verification is switched off")
         end
 
@@ -42,10 +44,6 @@ module Gem
         State.new("true", nil)
       rescue StandardError, NotImplementedError => e
         State.new("unknown", "the verification state is not available (#{e.class})")
-      end
-
-      def hostname_verification_off?(object)
-        object.respond_to?(:verify_hostname) && object.verify_hostname == false
       end
 
       # RubyGems installs a callback that reports a failure and returns the

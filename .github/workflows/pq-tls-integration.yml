@@ -188,22 +188,55 @@ jobs:
             policy: pq_required
             scope: leaf
             expect: pass
-          - name: require-pq-leaf-classic-chain-all-fails
+          - name: require-classic-leaf-pq-chain-leaf-fails
+            ruby_image: ruby:4.1.0-trixie
+            cert_case: classic-leaf-pq-chain
+            policy: pq_required
+            scope: leaf
+            expect: fail
+          - name: require-pq-leaf-pq-chain-passes
+            ruby_image: ruby:4.1.0-trixie
+            cert_case: pq-leaf-pq-chain
+            policy: pq_required
+            scope: leaf
+            expect: pass
+          # Enforcing on what the peer sent is refused before any connection.
+          - name: require-chain-all-is-invalid
             ruby_image: ruby:4.1.0-trixie
             cert_case: pq-leaf-classic-chain
             policy: pq_required
             scope: chain_all
-            expect: fail
-          - name: require-classic-leaf-pq-chain-any-passes
+            expect: invalid
+          - name: require-chain-any-is-invalid
             ruby_image: ruby:4.1.0-trixie
             cert_case: classic-leaf-pq-chain
             policy: pq_required
             scope: chain_any
+            expect: invalid
+          # Observing it works; the verdict follows what the server sends.
+          - name: observe-chain-all-classic-intermediate
+            ruby_image: ruby:4.1.0-trixie
+            cert_case: pq-leaf-classic-chain
+            policy: pq_observe
+            scope: chain_all
             expect: pass
-          - name: require-pq-leaf-pq-chain-all-passes
+          - name: observe-chain-all-omitted-intermediate
+            ruby_image: ruby:4.1.0-trixie
+            cert_case: pq-leaf-classic-chain
+            policy: pq_observe
+            scope: chain_all
+            expect: pass
+            send: leaf-only
+          - name: observe-chain-any-pq-intermediate
+            ruby_image: ruby:4.1.0-trixie
+            cert_case: classic-leaf-pq-chain
+            policy: pq_observe
+            scope: chain_any
+            expect: pass
+          - name: observe-chain-all-pq
             ruby_image: ruby:4.1.0-trixie
             cert_case: pq-leaf-pq-chain
-            policy: pq_required
+            policy: pq_observe
             scope: chain_all
             expect: pass
 
@@ -226,6 +259,7 @@ jobs:
           CERT_SIG_POLICY: ${{ matrix.policy }}
           CERT_SIG_SCOPE: ${{ matrix.scope }}
           CERT_SIG_EXPECT: ${{ matrix.expect }}
+          CERT_SIG_SEND: ${{ matrix.send || 'full' }}
         run: script/cert-signature-integration
 
       - name: Upload certificate signature logs
