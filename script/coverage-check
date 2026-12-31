@@ -1,0 +1,106 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Usage: script/coverage-check pq-bundle|binstub enforce|observe
+#
+# Runs the coverage scenarios for one entry point and policy mode and fails
+# unless every scenario listed here ran with exactly the listed outcome: pass,
+# "n/a" (does not go through the entry) or "known gap". An unlisted scenario or
+# a different outcome, a better one included, fails too: update this list.
+
+require "json"
+require "open3"
+
+ROOT = File.expand_path("..", __dir__)
+# The credential scenarios are run separately.
+SKIP = %w[auth-source-credentials auth-401].freeze
+
+BOTH = %w[
+  install install-custom-path install-lockfile update lock outdated version-switch
+  old-bundler-lockfile old-bundler-installed old-bundler-on-load-path old-bundler-preloaded
+  reconnect retry native-extension inline setup-auto-install exec-auto-install remote-fetcher
+  connection-reuse unrelated-traffic gem-install gem-push launcher-bundler-2.7
+  launcher-exec-auto-install launcher-policy-removed-by-gemfile
+  launcher-policy-removed-then-version-switch launcher-update-bundler
+  project-ca bundler-2.5.7 bundler-2.5.23 bundler-2.6.9 bundler-4.0.26 untested-bundler untested-bundler-allowed
+].freeze
+COMPLIANT_ONLY = %w[redirect-to-compliant setup-without-auto-install].freeze
+NONCOMPLIANT_ONLY = %w[
+  reconnect-downgrade redirect-to-noncompliant noncompliant-metadata noncompliant-downloads-only
+  noncompliant-rubygems-org-but-compliant-source launcher-exec-auto-install-bundler-source
+  launcher-exec-script-after-recovery launcher-plain-report launcher-plain-report-after-recovery
+  launcher-recovered-violation-fails
+  plain-http-source plain-http-mirror plain-http-gem-install plain-http-gem-fetch
+  verify-none-bundler-env verify-none-project-config verify-none-gemrc
+].freeze
+# These run only under enforce: the certificate scenarios set their own
+# policy, and a Bundler that leaves the checked client must be refused.
+ENFORCE_ONLY = %w[cert-required cert-observe combined-policies old-bundler-2.5.6].freeze
+NOT_APPLICABLE = %w[
+  inline setup-auto-install setup-without-auto-install remote-fetcher connection-reuse
+  unrelated-traffic gem-install gem-push plain-http-gem-install plain-http-gem-fetch verify-none-gemrc
+].freeze
+KNOWN_GAPS = {
+  "enforce" => [].freeze,
+  "observe" => %w[old-bundler-lockfile old-bundler-installed old-bundler-on-load-path old-bundler-preloaded].freeze
+}.freeze
+
+def expected(mode)
+  both = BOTH + (mode == "enforce" ? ENFORCE_ONLY : [])
+  keys = both.product(%w[compliant noncompliant]) +
+    COMPLIANT_ONLY.product(%w[compliant]) + NONCOMPLIANT_ONLY.product(%w[noncompliant])
+  keys.to_h do |name, variant|
+    status = "pass"
+    status = "n/a" if NOT_APPLICABLE.include?(name)
+    status = "known gap" if KNOWN_GAPS.fetch(mode).include?(name)
+    [[name, variant], status]
+  end
+end
+
+entry, mode = ARGV
+unless ARGV.size == 2 && %w[pq-bundle binstub].include?(entry) && KNOWN_GAPS.key?(mode)
+  abort "usage: script/coverage-check pq-bundle|binstub enforce|observe"
+end
+
+gem_file = "tmp/coverage/policy.gem"
+Dir.mkdir("#{ROOT}/tmp") unless Dir.exist?("#{ROOT}/tmp")
+Dir.mkdir("#{ROOT}/tmp/coverage") unless Dir.exist?("#{ROOT}/tmp/coverage")
+image = ENV.fetch("COVERAGE_IMAGE", "ruby:4.1.0-trixie")
+system("docker", "run", "--rm", "--network", "none", "-v", "#{ROOT}:/work", "-w", "/work", image,
+  "gem", "build", "rubygems-pq-tls-policy.gemspec", "--output", gem_file, exception: true)
+
+command = ["#{ROOT}/script/coverage-docker", "--entry", entry, "--policy", mode,
+  "--policy-gem", "/work/#{gem_file}", "--skip", SKIP.join(","), "--verbose"]
+results = {}
+duplicates = []
+Open3.popen2({ "COVERAGE_RUN" => "test/coverage/launcher-run" }, *command) do |stdin, stdout, wait|
+  stdin.close
+  stdout.each_line do |line|
+    next unless line.start_with?("{")
+
+    result = JSON.parse(line)
+    key = [result["scenario"], result["variant"]]
+    duplicates << key if results.key?(key)
+    results[key] = result
+  end
+  @status = wait.value
+end
+
+wanted = expected(mode)
+problems = []
+(wanted.keys - results.keys).each { |key| problems << "did not run: #{key.join(' ')}" }
+(results.keys - wanted.keys).each { |key| problems << "not in the expected list: #{key.join(' ')}" }
+duplicates.each { |key| problems << "ran twice: #{key.join(' ')}" }
+results.each do |key, result|
+  next unless wanted.key?(key) && result["status"] != wanted[key]
+
+  failed = (result["checks"] || {}).reject { |_, ok| ok }.keys
+  problems << "#{key.join(' ')}: expected #{wanted[key]}, got #{result['status']} " \
+    "#{result['error'] || failed.join(',')}".rstrip
+end
+problems << "the runner exited with #{@status.exitstatus.inspect}" unless @status.success?
+
+counts = results.values.group_by { |r| r["status"] }.map { |status, list| "#{list.size} #{status}" }
+puts "#{entry} #{mode}: #{counts.join(', ')}; #{wanted.size} expected"
+problems.each { |problem| puts "  #{problem}" }
+exit(problems.empty? ? 0 : 1)

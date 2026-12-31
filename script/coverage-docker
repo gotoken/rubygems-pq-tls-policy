@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Usage: script/coverage-docker [test/coverage/run options] [SCENARIO...]
+# Only the preparation step has network access; scenarios run with none.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+IMAGE="${COVERAGE_IMAGE:-ruby:4.1.0-trixie}"
+CACHE="${BUNDLER_GEMS_DIR:-$ROOT/tmp/coverage/bundler-gems}"
+VERSIONS="${COVERAGE_BUNDLER_VERSIONS:-4.1.3 4.0.26 2.7.2 2.6.9 2.5.23 2.5.7 2.5.6 2.4.22}"
+
+mkdir -p "$CACHE"
+for version in $VERSIONS; do
+  [[ -f "$CACHE/bundler-$version.gem" ]] ||
+    docker run --rm -v "$CACHE:/cache" -w /cache "$IMAGE" gem fetch bundler -v "$version"
+done
+
+hosts=()
+for entry in rubygems.org:127.0.0.1 index.rubygems.org:127.0.0.2 gems.test:127.0.0.3 \
+  other.test:127.0.0.4 downloads.test:127.0.0.5; do
+  hosts+=(--add-host "$entry")
+done
+
+exec docker run --rm --network none "${hosts[@]}" \
+  -v "$ROOT:/work" -w /work -v "$CACHE:/bundler-gems:ro" -e BUNDLER_GEMS_DIR=/bundler-gems \
+  "$IMAGE" ruby "${COVERAGE_RUN:-test/coverage/run}" "$@"

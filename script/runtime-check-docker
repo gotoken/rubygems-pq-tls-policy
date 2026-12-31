@@ -2,8 +2,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-SUPPORTED_IMAGE="${SUPPORTED_RUBY_DOCKER_IMAGE:-ruby:4.0.5-trixie}"
-UNSUPPORTED_IMAGE="${UNSUPPORTED_RUBY_DOCKER_IMAGE:-ruby:4.0.5-bookworm}"
+SUPPORTED_IMAGE="${SUPPORTED_RUBY_DOCKER_IMAGE:-ruby:4.1.0-trixie}"
+UNSUPPORTED_IMAGE="${UNSUPPORTED_RUBY_DOCKER_IMAGE:-ruby:4.1.0-bookworm}"
 ENABLE_POLICY="RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY=pq_required"
 
 echo "== supported runtime: ${SUPPORTED_IMAGE}"

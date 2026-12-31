@@ -54,3 +54,6 @@ Thumbs.db
 # Docker / local scratch
 .docker/
 
+
+# The coverage harness is source, unlike coverage/ reports
+!test/coverage/
