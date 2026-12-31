@@ -126,9 +126,31 @@ try env BUNDLE_AUTO_INSTALL=true "$POC/bin/policy-exec" "$REQUIRE" ruby app.rb
 expect "Gemfile deleting ENV keeps the selection made at boot" refused
 
 echo "--- KNOWN LIMIT: the Gemfile is code and can disarm the client"
-fresh gemfile-code; printf 'PocEntry::StubClient.instance_variable_set(:@entries, [])\nsource "https://rubygems.org"\ngem "pocdep"\n' >Gemfile
+fresh gemfile-code; printf 'defined?(Gem::TLSPolicy) ? Gem::TLSPolicy.instance_variable_set(:@requirements, []) : PocEntry::StubClient.instance_variable_set(:@entries, [])\nsource "https://rubygems.org"\ngem "pocdep"\n' >Gemfile
 try "$POC/bin/policy-exec" "$REQUIRE" bundle install
 expect "(bypass reproduces)" passed
+
+echo "--- library caller: explicit data, exception rather than exit"
+cat >/tmp/explicit.rb <<'RUBY'
+require "/poc/lib/poc_entry"
+require "rubygems/remote_fetcher"
+url = "https://rubygems.org/versions"
+Gem::RemoteFetcher.fetcher.fetch_path(url) if ARGV.include?("--connect-first")
+PocEntry.use(JSON.parse(File.read("/poc/examples/policies/require-pq-group.json")))
+begin
+  Gem::RemoteFetcher.fetcher.fetch_path(url)
+rescue SystemExit, StandardError => e
+  puts "rescued #{e.class}"
+end
+RUBY
+sed -i '1i require "json"' /tmp/explicit.rb
+fresh explicit; try ruby /tmp/explicit.rb
+expect "refused, and the caller can rescue it" test "$(grep -c ^request /tmp/server.log)" = 0 -a "$status" = 0
+grep ^rescued /tmp/out
+try ruby "$POC/examples/library.rb"
+expect "examples/library.rb reports and proceeds" passed
+fresh pooled; try ruby /tmp/explicit.rb --connect-first
+echo "requirement added after a pooled connection exists: requests=$(grep -c ^request /tmp/server.log) (1 = not reused)"
 
 echo "--- lifetime: ENV changes made after Bundler loaded do not survive its re-exec"
 fresh lifetime

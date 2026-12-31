@@ -29,13 +29,25 @@ module PocEntry
   # For processes where an exception could be swallowed: exit instead.
   def configure!
     configure
+    Client.exit_on_reject = true if defined?(Client)
   rescue Sources::Unusable, Unsupported => e
     abort "[tls-policy] refused before connecting: #{e.message}"
   end
 
+  # The #28 consumer when RubyGems has it, otherwise the stand-in.
+  def client
+    require_relative "poc_entry/client"
+    Client
+  rescue LoadError => e
+    raise unless e.path == "rubygems/tls_policy"
+
+    require_relative "poc_entry/stub_client"
+    StubClient
+  end
+
   # A runtime without the client cannot check anything. Refuse if any policy
   # requires it, and say so otherwise.
-  def deliver(entries, client: -> { require_relative "poc_entry/stub_client"; StubClient })
+  def deliver(entries, client: method(:client))
     client.call.add(entries)
   rescue LoadError
     if entries.any? { |entry| Policy.rejects?(entry.policy) }

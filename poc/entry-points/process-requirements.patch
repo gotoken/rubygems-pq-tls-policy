@@ -1,0 +1,84 @@
+diff --git a/lib/bundler/fetcher/connection_pools.rb b/lib/bundler/fetcher/connection_pools.rb
+index 9787519..06e1f0d 100644
+--- a/lib/bundler/fetcher/connection_pools.rb
++++ b/lib/bundler/fetcher/connection_pools.rb
+@@ -61,7 +61,7 @@ def request(uri, headers = nil)
+       end
+ 
+       def pool_for(uri)
+-        key = [uri.scheme, uri.hostname, uri.port, @tls_policy]
++        key = [uri.scheme, uri.hostname, uri.port, @tls_policy, (Gem::TLSPolicy.requirements if defined?(Gem::TLSPolicy))]
+         @pool_mutex.synchronize do
+           @pools[key] ||= Pool.new(self, uri, proxy_for(uri), @size)
+         end
+@@ -99,7 +99,7 @@ def build_connection(uri, proxy_uri) # :nodoc:
+         connection = Gem::Request::ConnectionPools.client.new(*args)
+         if uri.scheme == "https"
+           configure_ssl(connection)
+-          Gem::TLSPolicy::Connection.attach(connection, @tls_policy, @tls_results) if @tls_policy
++          Gem::TLSPolicy::Connection.attach(connection, @tls_policy, @tls_results) if @tls_policy || (defined?(Gem::TLSPolicy) && !Gem::TLSPolicy.requirements.empty?)
+         end
+         connection.open_timeout = @timeout
+         connection.read_timeout = @timeout
+diff --git a/lib/rubygems/request/connection_pools.rb b/lib/rubygems/request/connection_pools.rb
+index 4fd7ad6..e10f419 100644
+--- a/lib/rubygems/request/connection_pools.rb
++++ b/lib/rubygems/request/connection_pools.rb
+@@ -20,7 +20,7 @@ def initialize(proxy_uri, cert_files, pool_size = 1, tls_policy: nil, tls_result
+ 
+   def pool_for(uri)
+     http_args = net_http_args(uri, @proxy_uri)
+-    key       = http_args + [https?(uri), @tls_policy]
++    key       = http_args + [https?(uri), @tls_policy, (Gem::TLSPolicy.requirements if defined?(Gem::TLSPolicy))]
+     @pool_mutex.synchronize do
+       @pools[key] ||=
+         if https? uri
+diff --git a/lib/rubygems/request/https_pool.rb b/lib/rubygems/request/https_pool.rb
+index 27e8377..8e5e3cb 100644
+--- a/lib/rubygems/request/https_pool.rb
++++ b/lib/rubygems/request/https_pool.rb
+@@ -5,7 +5,7 @@ class Gem::Request::HTTPSPool < Gem::Request::HTTPPool # :nodoc:
+ 
+   def setup_connection(connection)
+     Gem::Request.configure_connection_for_https(connection, @cert_files)
+-    Gem::TLSPolicy::Connection.attach(connection, @tls_policy, @tls_results) if @tls_policy
++    Gem::TLSPolicy::Connection.attach(connection, @tls_policy, @tls_results) if @tls_policy || (defined?(Gem::TLSPolicy) && !Gem::TLSPolicy.requirements.empty?)
+     super
+   end
+ end
+diff --git a/lib/rubygems/tls_policy.rb b/lib/rubygems/tls_policy.rb
+index f4b3783..320d7d2 100644
+--- a/lib/rubygems/tls_policy.rb
++++ b/lib/rubygems/tls_policy.rb
+@@ -104,9 +104,28 @@ def on_connect
+       super
+       return unless use_ssl?
+ 
+-      result = @tls_policy.check(@socket.io, host: address, port: port)
+-      @tls_results&.record(result)
+-      raise ViolationError.new(result) if result["decision"] == "reject"
++      own = @tls_policy ? [[@tls_policy, @tls_results]] : []
++      (own + Gem::TLSPolicy.requirements).each do |policy, results|
++        result = policy.check(@socket.io, host: address, port: port)
++        results&.record(result)
++        raise ViolationError.new(result) if result["decision"] == "reject"
++      end
++    end
++  end
++
++  @requirements = [].freeze
++
++  class << self
++    ##
++    # [policy, results] pairs that every connection has to pass, in addition
++    # to any policy passed to its client. The list only grows.
++
++    attr_reader :requirements
++
++    def require_for_process(policy, results = Results.new)
++      validate_arguments(policy, results)
++      @requirements = (@requirements + [[policy, results].freeze]).freeze
++      results
+     end
+   end
+ 
