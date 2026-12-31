@@ -7,7 +7,20 @@ When explicitly enabled, it checks the negotiated TLS key exchange
 group and the signature algorithms used in the server's certificate
 chain. These checks can be configured independently.
 
-This repository is an experimental starting point for testing post-quantum TLS policy enforcement around RubyGems operations.
+## Status: Experimental
+
+This gem is a tool for research, experiments and evaluation of TLS policy mechanisms in Ruby. It is not intended for production use, and it is not a security enforcement or compliance product.
+
+- **Use it to** observe what RubyGems and Bundler negotiate with a gem server, to try out post-quantum policies, and to evaluate how such policies could work in RubyGems itself.
+- **Do not rely on it as** a security control, or as evidence that a system meets a security or compliance requirement.
+- **What it does is documented and tested.** That covers the behavior, test results and known limits described here and in [docs](docs/), for the versions listed there. It is not a guarantee for other versions or uses.
+
+### Maintenance
+
+- Maintenance is best effort. There is no promised response time or support period, and backports of fixes to older versions are not promised.
+- Settings, output and behavior can change between releases. The [changelog](CHANGELOG.md) lists incompatible changes.
+- It hooks private RubyGems and Bundler methods, so a new RubyGems or Bundler version can break it.
+- Bugs, including cases where a policy is not enforced as documented, are fixed in the open. They are normally described in the release notes, without a security advisory or CVE ID. See the [security policy](SECURITY.md) for what to report privately.
 
 ## Typical uses
 
