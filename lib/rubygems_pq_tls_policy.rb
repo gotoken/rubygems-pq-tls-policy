@@ -67,7 +67,7 @@ module Gem
           warn "[rubygems:tls] host=#{hostname} version=#{safe_ssl_version(socket)} cipher=#{safe_cipher_name(socket)} group=#{group.inspect}"
         end
 
-        if config.pq_required? && !config.allowed_groups.include?(group)
+        if config.pq_required? && !allowed_group?(group, config.allowed_groups)
           raise Gem::PqTlsPolicy::Violation,
             "RubyGems gem-server TLS key exchange policy violation: " \
             "host=#{hostname.inspect} used group=#{group.inspect}; " \
@@ -153,6 +153,11 @@ module Gem
       end
 
       private
+
+      # OpenSSL reports its own spelling ("x25519" but "X25519MLKEM768").
+      def allowed_group?(group, allowed_groups)
+        !group.nil? && allowed_groups.any? { |allowed| allowed.casecmp?(group) }
+      end
 
       def ruby_engine
         defined?(RUBY_ENGINE) ? RUBY_ENGINE : "ruby"

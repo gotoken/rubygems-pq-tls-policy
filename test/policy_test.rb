@@ -224,4 +224,46 @@ class PolicyTest < Minitest::Test
     end
   end
 
+
+  def test_allowed_group_is_matched_case_insensitively
+    with_env(
+      "RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY" => "pq_required",
+      "RUBYGEMS_GEM_SERVER_TLS_ALLOWED_GROUPS" => "X25519"
+    ) do
+      http = Gem::PqTlsPolicy.extend_net_http_connection!(FakeHTTP.new(FakeSocket.new("x25519")))
+
+      assert_equal true, http.send(:connect)
+      refute http.last_socket.closed
+    end
+  end
+
+  def test_rejection_and_trace_keep_the_observed_spelling
+    with_env(
+      "RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY" => "pq_required",
+      "RUBYGEMS_GEM_SERVER_TLS_ALLOWED_GROUPS" => "x25519mlkem768",
+      "RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_TRACE" => "1"
+    ) do
+      http = Gem::PqTlsPolicy.extend_net_http_connection!(FakeHTTP.new(FakeSocket.new("x25519")))
+
+      error = nil
+      _out, err = capture_io do
+        error = assert_raises(Gem::PqTlsPolicy::Violation) { http.send(:connect) }
+      end
+
+      assert_includes error.message, 'used group="x25519"'
+      assert_includes err, 'group="x25519"'
+    end
+  end
+
+  def test_unknown_group_is_rejected
+    with_env(
+      "RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY" => "pq_required",
+      "RUBYGEMS_GEM_SERVER_TLS_ALLOWED_GROUPS" => "X25519"
+    ) do
+      http = Gem::PqTlsPolicy.extend_net_http_connection!(FakeHTTP.new(FakeSocket.new(nil)))
+
+      assert_raises(Gem::PqTlsPolicy::Violation) { http.send(:connect) }
+    end
+  end
+
 end
