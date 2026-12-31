@@ -282,5 +282,4 @@ class PolicyTest < Minitest::Test
       assert_raises(Gem::PqTlsPolicy::Violation) { http.send(:connect) }
     end
   end
-
 end
