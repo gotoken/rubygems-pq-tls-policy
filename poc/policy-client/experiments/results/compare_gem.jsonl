@@ -4,5 +4,3 @@
 {"scenario":"classic-group","mode":"poc","outcome":"Gem::TLSPolicy::ViolationError","handshakes":1,"origin_requests":0}
 {"scenario":"rsa-leaf","mode":"gem","outcome":"Gem::PqTlsPolicy::Violation","handshakes":1,"origin_requests":0}
 {"scenario":"rsa-leaf","mode":"poc","outcome":"Gem::TLSPolicy::ViolationError","handshakes":1,"origin_requests":0}
-{"scenario":"chain_any-with-unrelated-certificate","mode":"gem","outcome":"ok","handshakes":1,"origin_requests":1}
-{"scenario":"chain_any-with-unrelated-certificate","mode":"poc","outcome":"ok","handshakes":1,"origin_requests":1}

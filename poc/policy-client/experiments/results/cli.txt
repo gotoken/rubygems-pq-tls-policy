@@ -1,0 +1,28 @@
+--- server offers only X25519: every command must stop, with no request and no second attempt
+refused    gem-fetch              exit=1   handshakes=1  requests=0
+refused    gem-install            exit=1   handshakes=1  requests=0
+refused    bundle-install         exit=1   handshakes=1  requests=0
+refused    bundle-install-locked  exit=1   handshakes=1  requests=0
+refused    bundle-lock            exit=1   handshakes=1  requests=0
+refused    bundle-update          exit=1   handshakes=1  requests=0
+refused    bundle-outdated        exit=1   handshakes=1  requests=0
+refused    bundle-self-install    exit=1   handshakes=1  requests=0
+refused    bundle-plugin          exit=1   handshakes=1  requests=0
+refused    bundle-exec-auto       exit=1   handshakes=1  requests=0
+refused    inline                 exit=1   handshakes=2  requests=0
+--- verification disabled on a compliant server: still refused
+noverify   gem-fetch              exit=1   handshakes=1  requests=0
+noverify   bundle-lock            exit=1   handshakes=1  requests=0
+--- compliant server: the same commands work
+allowed    gem-fetch              exit=0   handshakes=2  requests=3
+allowed    gem-install            exit=0   handshakes=1  requests=3
+allowed    bundle-install         exit=0   handshakes=3  requests=3
+allowed    bundle-install-locked  exit=0   handshakes=3  requests=3
+allowed    bundle-lock            exit=0   handshakes=2  requests=2
+allowed    bundle-update          exit=0   handshakes=3  requests=3
+allowed    bundle-outdated        exit=0   handshakes=2  requests=2
+allowed    bundle-self-install    exit=0   handshakes=6  requests=6
+allowed    bundle-plugin          exit=0   handshakes=4  requests=4
+allowed    bundle-exec-auto       exit=0   handshakes=3  requests=3
+allowed    inline                 exit=0   handshakes=4  requests=4
+failures: 0

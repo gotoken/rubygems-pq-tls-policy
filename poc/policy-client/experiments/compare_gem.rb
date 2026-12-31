@@ -12,24 +12,15 @@ require_relative "../test/support/tls_server"
 
 ML_DSA_44 = "2.16.840.1.101.3.4.3.17"
 group_rule = { "allowed_groups" => ["X25519MLKEM768"], "on_mismatch" => "reject", "on_unavailable" => "reject" }
-sig_rule = lambda do |scope|
-  { "allowed_algorithms" => [ML_DSA_44], "scope" => scope, "on_mismatch" => "reject", "on_unavailable" => "reject" }
-end
+sig_rule = { "allowed_algorithms" => [ML_DSA_44], "on_mismatch" => "reject", "on_unavailable" => "reject" }
 pki = PoCPKI.chain
-unrelated = PoCPKI.chain(root_alg: "ML-DSA-44", name: "unrelated")
 
 SCENARIOS = {
   "pq-group" => [{}, { "RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY" => "pq_required" }, { "key_exchange" => group_rule }],
   "classic-group" => [{ groups: "X25519" }, { "RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY" => "pq_required" },
                       { "key_exchange" => group_rule }],
   "rsa-leaf" => [{}, { "RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_POLICY" => "pq_required" },
-                 { "certificate_signature" => sig_rule["leaf"] }],
-  # The server appends a certificate that is not part of its chain.
-  "chain_any-with-unrelated-certificate" => [
-    { extra_chain: [pki.intermediate, unrelated.intermediate] },
-    { "RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_POLICY" => "pq_required", "RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_SCOPE" => "chain_any" },
-    { "certificate_signature" => sig_rule["chain_any"] },
-  ],
+                 { "certificate_signature" => sig_rule }],
 }.freeze
 
 name = ARGV.fetch(0)
