@@ -79,6 +79,16 @@ begin
   socket.post_connection_check(server_name)
   emit "handshake", "ok"
 
+  if engine == "jruby"
+    # jopenssl-internal, read only: which JSSE provider built the SSLContext.
+    begin
+      provider = Java::OrgJrubyExtOpenssl::SecurityHelper.getJsseProvider
+      emit "jsse_provider", provider ? "#{provider.getName} (#{provider.java_class.name})" : "JDK default"
+    rescue StandardError, NotImplementedError => e
+      emit "jsse_provider", "unobservable (raised #{describe_error(e)})"
+    end
+  end
+
   fact "protocol", socket, :ssl_version
   fact("cipher", socket, :cipher) { |cipher| cipher[0] }
   fact "group", socket, :group
