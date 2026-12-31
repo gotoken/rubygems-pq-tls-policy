@@ -41,6 +41,7 @@ jobs:
         ruby_image:
           - ruby:4.1.0-trixie
           - ruby:4.0.10-trixie
+          - ghcr.io/truffleruby/truffleruby:40.1.1
 
     steps:
       - uses: actions/checkout@v5
