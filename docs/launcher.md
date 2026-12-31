@@ -18,7 +18,6 @@ To use the name `bundle`, write a binstub into a directory of your choice:
 
 ```sh
 pq-bundle-binstub ~/pq-bin   # writes ~/pq-bin/bundle and nothing else
-~/pq-bin/bundle install
 PATH="$HOME/pq-bin:$PATH" bundle install
 ```
 

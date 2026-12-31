@@ -102,3 +102,19 @@ module CoverageScenarios
     c.bundle("lock")
   end
 end
+
+module CoverageScenarios
+  # `bundle exec` loads a Ruby script in its own process. After a policy
+  # failure Bundler recovered from, the script must not run.
+  define("launcher-exec-script-after-recovery", variants: %w[noncompliant], noncompliant: RUBYGEMS_ORG,
+    succeeded: ->(_statuses, output) { output.include?("app_ran") }) do |c|
+    c.env["BUNDLE_AUTO_INSTALL"] = "true"
+    c.gemfile('"pqfix_base"')
+    c.lockfile({ "pqfix_base" => "1.0.0" }, bundled_with: "4.1.3")
+    FileUtils.mkdir_p("#{c.app}/vendor/cache")
+    FileUtils.cp("#{c.repo}/gems/pqfix_base-1.0.0.gem", "#{c.app}/vendor/cache")
+    File.write("#{c.app}/script.rb", "#!/usr/bin/env ruby\nputs :app_ran\n")
+    File.chmod(0o755, "#{c.app}/script.rb")
+    c.bundle("exec", "./script.rb")
+  end
+end
