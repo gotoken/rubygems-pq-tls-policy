@@ -73,7 +73,7 @@ module Gem
         hostname = http.respond_to?(:address) ? http.address : "unknown"
 
         if config.trace?
-          warn "[rubygems:tls] host=#{hostname} version=#{safe_ssl_version(socket)} cipher=#{safe_cipher_name(socket)} group=#{group.inspect} port=#{http.respond_to?(:port) ? http.port : "unknown"}"
+          warn "[rubygems:tls] host=#{hostname} version=#{safe_ssl_version(socket)} cipher=#{safe_cipher_name(socket)} group=#{group.inspect}"
         end
 
         if config.pq_required? && !allowed_group?(group, config.allowed_groups)
