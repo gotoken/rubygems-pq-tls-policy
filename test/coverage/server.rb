@@ -56,7 +56,7 @@ class CoverageServer
     loop do
       socket = tcp.accept
       conn = @lock.synchronize { @next_conn += 1 }
-      emit("accept", "conn" => conn, "listener" => listener["name"])
+      emit("accept", "conn" => conn, "listener" => listener["name"], "peer_port" => socket.peeraddr(false)[1])
       # "groups_after": { "n": 1, "groups": "X25519" } changes the listener after n connections.
       count = @lock.synchronize { @handshakes[listener["name"]] += 1 }
       chosen = later_context && count > listener["groups_after"].fetch("n") ? later_context : context
