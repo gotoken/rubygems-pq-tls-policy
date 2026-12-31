@@ -4,8 +4,7 @@ A RubyGems plugin for observing and enforcing post-quantum (PQ) TLS
 policies on HTTPS connections to gem servers.
 
 When explicitly enabled, it checks the negotiated TLS key exchange
-group and the signature algorithms used in the server's certificate
-chain. These checks can be configured independently.
+group and the algorithm with which the server's certificate is signed. These checks can be configured independently.
 
 ## Status: Experimental
 
@@ -53,7 +52,7 @@ Require ML-DSA certificate signatures:
 
 ```sh
 RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_POLICY=pq_required \
-RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_SCOPE=chain_all \
+RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_SCOPE=leaf \
   gem install rake
 ```
 
@@ -514,7 +513,7 @@ gem build rubygems-pq-tls-policy.gemspec
 Install locally:
 
 ```sh
-gem install ./rubygems-pq-tls-policy-2.1.0.gem
+gem install ./rubygems-pq-tls-policy-3.0.0.gem
 ```
 
 ## License

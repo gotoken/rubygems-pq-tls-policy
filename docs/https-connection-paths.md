@@ -40,7 +40,7 @@ flowchart LR
   direct --> c
 ```
 
-Version 2.1.0 moves the hook to `Gem::Net::HTTP#connect`, the point all of these share.
+Version 3.0.0 moves the hook to `Gem::Net::HTTP#connect`, the point all of these share.
 
 `bundle` metadata requests use `/versions` and `/info/<gem>` (specs indexes as fallback).
 
