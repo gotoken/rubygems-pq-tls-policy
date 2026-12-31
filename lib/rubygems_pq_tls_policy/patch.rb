@@ -4,11 +4,22 @@ module Gem
   module PqTlsPolicy
     module PerConnectionCheck
       def connect
-        super
-        Gem::PqTlsPolicy.check_net_http_connection!(self)
-      rescue Gem::PqTlsPolicy::Error
-        close_pq_tls_policy_socket
-        raise
+        # Prepending and per-object extension can both put this module in the
+        # ancestors; only the outermost call checks.
+        return super if defined?(@pq_tls_policy_connecting) && @pq_tls_policy_connecting
+
+        begin
+          @pq_tls_policy_connecting = true
+          result = super
+          # A prepend on Gem::Net::HTTP also sees plain HTTP connections.
+          Gem::PqTlsPolicy.check_net_http_connection!(self) if !respond_to?(:use_ssl?) || use_ssl?
+          result
+        rescue Gem::PqTlsPolicy::Error
+          close_pq_tls_policy_socket
+          raise
+        ensure
+          @pq_tls_policy_connecting = false
+        end
       end
 
       private :connect

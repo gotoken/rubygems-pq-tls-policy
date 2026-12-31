@@ -190,4 +190,38 @@ class PolicyTest < Minitest::Test
       assert_includes err, "cert_pq=true"
     end
   end
+
+  def test_plain_http_connection_is_not_checked
+    with_env("RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY" => "pq_required") do
+      http = Gem::PqTlsPolicy.extend_net_http_connection!(FakeHTTP.new(FakeSocket.new(nil)))
+      def http.use_ssl?
+        false
+      end
+
+      assert_equal true, http.send(:connect)
+      refute http.last_socket.closed
+    end
+  end
+
+  def test_prepended_and_extended_connection_is_checked_once
+    with_env(
+      "RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY" => "pq_required",
+      "RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_TRACE" => "1"
+    ) do
+      base = Class.new(FakeHTTP)
+      http = base.new(FakeSocket.new("X25519MLKEM768"))
+      # Extend before prepending so that both copies stay in the ancestors.
+      http.extend(Gem::PqTlsPolicy::PerConnectionCheck)
+      base.prepend(Gem::PqTlsPolicy::PerConnectionCheck)
+
+      _out, err = capture_io do
+        http.send(:connect)
+        http.send(:connect)
+      end
+
+      assert_equal 2, err.scan("[rubygems:tls] host=").size
+      assert_equal 2, http.connect_calls
+    end
+  end
+
 end

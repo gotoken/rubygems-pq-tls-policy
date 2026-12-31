@@ -19,7 +19,8 @@ module Gem
       end
 
       def install_if_enabled_for_plugin!
-        install_if_enabled
+        first = !installed?
+        warn_uncovered_bundler_requests if install_if_enabled && first
       rescue Error => e
         abort "RubyGems PQ TLS policy failed to load: #{e.message} (#{e.class})"
       end
@@ -28,7 +29,13 @@ module Gem
         return true if installed?
 
         validate_runtime!(config)
-        Gem::Request::HTTPSPool.prepend(RequestHTTPSPoolPatch)
+        if (http = vendored_net_http)
+          # Gem::Net::HTTP is private to RubyGems and Bundler, so this covers
+          # their connections without touching ::Net::HTTP.
+          http.prepend(PerConnectionCheck)
+        else
+          Gem::Request::HTTPSPool.prepend(RequestHTTPSPoolPatch)
+        end
         @installed = true
         true
       end
@@ -82,8 +89,6 @@ module Gem
 
         requirements = []
         socket = defined?(OpenSSL::SSL::SSLSocket) ? OpenSSL::SSL::SSLSocket : nil
-        https_pool = defined?(Gem::Request::HTTPSPool) ? Gem::Request::HTTPSPool : nil
-        http_pool = defined?(Gem::Request::HTTPPool) ? Gem::Request::HTTPPool : nil
 
         requirements << "OpenSSL::SSL::SSLSocket is unavailable" unless socket
         if config.key_exchange_enabled? && !socket&.method_defined?(:group)
@@ -94,16 +99,27 @@ module Gem
             !socket&.method_defined?(:peer_cert_chain)
           requirements << "OpenSSL::SSL::SSLSocket certificate inspection is unavailable"
         end
-        requirements << "Gem::Request::HTTPSPool is unavailable" unless https_pool
-        requirements << "Gem::Request::HTTPPool is unavailable" unless http_pool
-        unless https_pool&.private_method_defined?(:setup_connection)
-          requirements << "Gem::Request::HTTPSPool#setup_connection is unavailable"
-        end
-        unless http_pool&.private_method_defined?(:setup_connection)
-          requirements << "Gem::Request::HTTPPool#setup_connection is unavailable"
+        if (net_http = vendored_net_http)
+          unless net_http.private_method_defined?(:connect) || net_http.method_defined?(:connect)
+            requirements << "Gem::Net::HTTP#connect is unavailable"
+          end
+        else
+          https_pool = defined?(Gem::Request::HTTPSPool) ? Gem::Request::HTTPSPool : nil
+          http_pool = defined?(Gem::Request::HTTPPool) ? Gem::Request::HTTPPool : nil
+
+          requirements << "Gem::Request::HTTPSPool is unavailable" unless https_pool
+          requirements << "Gem::Request::HTTPPool is unavailable" unless http_pool
+          unless https_pool&.private_method_defined?(:setup_connection)
+            requirements << "Gem::Request::HTTPSPool#setup_connection is unavailable"
+          end
+          unless http_pool&.private_method_defined?(:setup_connection)
+            requirements << "Gem::Request::HTTPPool#setup_connection is unavailable"
+          end
         end
 
-        if config.key_exchange_enabled? && !openssl_runtime_version_at_least?(3, 5, 0)
+        jruby = ruby_engine == "jruby"
+        # JRuby-OpenSSL does not report an OpenSSL library version.
+        if !jruby && config.key_exchange_enabled? && !openssl_runtime_version_at_least?(3, 5, 0)
           requirements << "OpenSSL runtime must be 3.5.0 or newer for the default PQ TLS group"
         end
 
@@ -112,7 +128,12 @@ module Gem
         message = "RubyGems PQ TLS policy cannot be enabled on this Ruby/OpenSSL runtime. " \
           "#{requirements.join('; ')}."
         if config.key_exchange_enabled?
-          message += " Use Ruby linked against OpenSSL 3.5 or newer, such as ruby:4.0.5-trixie."
+          if !jruby
+            message += " Use Ruby linked against OpenSSL 3.5 or newer, such as ruby:4.1.0-trixie."
+          elsif !socket&.method_defined?(:group)
+            message += " JRuby-OpenSSL does not expose the negotiated TLS group, " \
+              "so key exchange policy is not available on JRuby."
+          end
         end
 
         raise UnsupportedRuntime, message
@@ -132,6 +153,39 @@ module Gem
       end
 
       private
+
+      def ruby_engine
+        defined?(RUBY_ENGINE) ? RUBY_ENGINE : "ruby"
+      end
+
+      # The RubyGems copy of net-http, or nil where Gem::Net is ::Net or absent.
+      def vendored_net_http
+        return unless defined?(Gem::Net::HTTP)
+        # Compare without triggering an autoload of net/http.
+        if defined?(::Net::HTTP) && !::Net.autoload?(:HTTP) && Gem::Net::HTTP.equal?(::Net::HTTP)
+          return
+        end
+
+        Gem::Net::HTTP
+      end
+
+      # Bundler 2.5.0 is the first version that uses Gem::Net::HTTP.
+      def warn_uncovered_bundler_requests
+        return unless defined?(Bundler::VERSION)
+
+        config = self.config
+        return unless config.pq_required? || config.cert_signature_pq_required? ||
+          config.trace? || config.cert_signature_trace?
+
+        if !vendored_net_http || Gem::Version.new(Bundler::VERSION) < Gem::Version.new("2.5.0")
+          warn "[rubygems:tls] warning: Bundler metadata requests are not covered by " \
+            "this policy with this RubyGems/Bundler version."
+        elsif !Bundler.autoload?(:Fetcher) && Bundler.const_defined?(:Fetcher, false)
+          warn "[rubygems:tls] warning: Bundler was already fetching when this policy was " \
+            "loaded, so metadata requests made before this point may not have been checked. " \
+            "Preload the policy with RUBYOPT=-r#{File.expand_path('rubygems_plugin.rb', __dir__)}"
+        end
+      end
 
       def check_certificate_signature_policy!(socket, hostname, config)
         return true unless config.cert_signature_enabled?
