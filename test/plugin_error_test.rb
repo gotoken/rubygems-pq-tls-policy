@@ -7,7 +7,8 @@ require "rbconfig"
 require "tmpdir"
 
 # Loads the plugin entrypoint of a broken copy of this gem the way RubyGems
-# does, which rescues StandardError and ScriptError and goes on.
+# does, which rescues the error and goes on. RubyGems 3.1 and older rescue every
+# Exception, which is what the loader does here.
 class PluginErrorTest < Minitest::Test
   PREFIX = "RUBYGEMS_GEM_SERVER_TLS_"
   LIB = File.expand_path("../lib", __dir__)
@@ -15,7 +16,7 @@ class PluginErrorTest < Minitest::Test
   LOADER = <<~'RUBY'
     begin
       load ARGV.fetch(0)
-    rescue ScriptError, StandardError => e
+    rescue ::Exception => e
       warn "swallowed by RubyGems: #{e.class}"
     end
     puts "command ran"
