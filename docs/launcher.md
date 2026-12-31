@@ -17,6 +17,7 @@ pq-bundle install            # any bundle command and arguments
 To use the name `bundle`, write a binstub into a directory of your choice:
 
 ```sh
+mkdir -p ~/pq-bin
 pq-bundle-binstub ~/pq-bin   # writes ~/pq-bin/bundle and nothing else
 PATH="$HOME/pq-bin:$PATH" bundle install
 ```

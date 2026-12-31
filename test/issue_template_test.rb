@@ -9,7 +9,7 @@ class IssueTemplateTest < Minitest::Test
   LIB = File.expand_path("../lib", __dir__)
 
   def run_script(body)
-    Open3.capture2e({ "RUBYOPT" => nil }, RbConfig.ruby, "-I#{LIB}", "-e", <<~RUBY)
+    Open3.capture2e({ "RUBYOPT" => nil, "BUNDLER_SETUP" => nil }, RbConfig.ruby, "-I#{LIB}", "-e", <<~RUBY)
       require "rubygems_pq_tls_policy"
       #{body}
     RUBY
