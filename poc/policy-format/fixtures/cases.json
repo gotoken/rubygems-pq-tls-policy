@@ -1,0 +1,418 @@
+{
+  "version": 1,
+  "policies": [
+    {
+      "name": "empty policy",
+      "policy": {
+        "version": 1
+      },
+      "valid": true
+    },
+    {
+      "name": "both rules",
+      "policy": {
+        "version": 1,
+        "key_exchange": {
+          "allowed_groups": [
+            "X25519MLKEM768"
+          ],
+          "on_mismatch": "reject",
+          "on_unavailable": "reject"
+        },
+        "certificate_signature": {
+          "allowed_algorithms": [
+            "2.16.840.1.101.3.4.3.17"
+          ],
+          "scope": "leaf",
+          "on_mismatch": "reject",
+          "on_unavailable": "reject"
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "missing version",
+      "policy": {
+        "key_exchange": {
+          "allowed_groups": [
+            "X25519MLKEM768"
+          ],
+          "on_mismatch": "reject",
+          "on_unavailable": "reject"
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "future version",
+      "policy": {
+        "version": 2
+      },
+      "valid": false
+    },
+    {
+      "name": "unknown top-level key",
+      "policy": {
+        "version": 1,
+        "plugin": "some-gem"
+      },
+      "valid": false
+    },
+    {
+      "name": "empty group list",
+      "policy": {
+        "version": 1,
+        "key_exchange": {
+          "allowed_groups": [],
+          "on_mismatch": "reject",
+          "on_unavailable": "reject"
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "missing on_unavailable",
+      "policy": {
+        "version": 1,
+        "key_exchange": {
+          "allowed_groups": [
+            "x"
+          ],
+          "on_mismatch": "reject"
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "unknown action",
+      "policy": {
+        "version": 1,
+        "key_exchange": {
+          "allowed_groups": [
+            "X25519MLKEM768"
+          ],
+          "on_mismatch": "ignore",
+          "on_unavailable": "reject"
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "unknown scope",
+      "policy": {
+        "version": 1,
+        "certificate_signature": {
+          "allowed_algorithms": [
+            "2.16.840.1.101.3.4.3.17"
+          ],
+          "scope": "root",
+          "on_mismatch": "reject",
+          "on_unavailable": "reject"
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "non-string group",
+      "policy": {
+        "version": 1,
+        "key_exchange": {
+          "allowed_groups": [
+            1
+          ],
+          "on_mismatch": "reject",
+          "on_unavailable": "reject"
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "not an object",
+      "policy": [],
+      "valid": false
+    }
+  ],
+  "evaluations": [
+    {
+      "name": "PQ group matches",
+      "policy": {
+        "version": 1,
+        "key_exchange": {
+          "allowed_groups": [
+            "X25519MLKEM768"
+          ],
+          "on_mismatch": "reject",
+          "on_unavailable": "reject"
+        }
+      },
+      "observed": {
+        "group": "X25519MLKEM768",
+        "chain_signature_oids": [
+          "1.2.840.113549.1.1.11"
+        ]
+      },
+      "expected_statuses": {
+        "key_exchange": "match"
+      },
+      "expected_decision": "allow"
+    },
+    {
+      "name": "group names ignore case",
+      "policy": {
+        "version": 1,
+        "key_exchange": {
+          "allowed_groups": [
+            "X25519"
+          ],
+          "on_mismatch": "reject",
+          "on_unavailable": "reject"
+        }
+      },
+      "observed": {
+        "group": "x25519",
+        "chain_signature_oids": [
+          "1.2.840.113549.1.1.11"
+        ]
+      },
+      "expected_statuses": {
+        "key_exchange": "match"
+      },
+      "expected_decision": "allow"
+    },
+    {
+      "name": "classic group is rejected",
+      "policy": {
+        "version": 1,
+        "key_exchange": {
+          "allowed_groups": [
+            "X25519MLKEM768"
+          ],
+          "on_mismatch": "reject",
+          "on_unavailable": "reject"
+        }
+      },
+      "observed": {
+        "group": "x25519",
+        "chain_signature_oids": [
+          "1.2.840.113549.1.1.11"
+        ]
+      },
+      "expected_statuses": {
+        "key_exchange": "mismatch"
+      },
+      "expected_decision": "reject"
+    },
+    {
+      "name": "classic group is reported",
+      "policy": {
+        "version": 1,
+        "key_exchange": {
+          "allowed_groups": [
+            "X25519MLKEM768"
+          ],
+          "on_mismatch": "report",
+          "on_unavailable": "reject"
+        }
+      },
+      "observed": {
+        "group": "x25519",
+        "chain_signature_oids": [
+          "1.2.840.113549.1.1.11"
+        ]
+      },
+      "expected_statuses": {
+        "key_exchange": "mismatch"
+      },
+      "expected_decision": "allow"
+    },
+    {
+      "name": "missing group is rejected",
+      "policy": {
+        "version": 1,
+        "key_exchange": {
+          "allowed_groups": [
+            "X25519MLKEM768"
+          ],
+          "on_mismatch": "reject",
+          "on_unavailable": "reject"
+        }
+      },
+      "observed": {
+        "group": null,
+        "chain_signature_oids": [
+          "1.2.840.113549.1.1.11"
+        ]
+      },
+      "expected_statuses": {
+        "key_exchange": "unavailable"
+      },
+      "expected_decision": "reject"
+    },
+    {
+      "name": "missing group is reported",
+      "policy": {
+        "version": 1,
+        "key_exchange": {
+          "allowed_groups": [
+            "X25519MLKEM768"
+          ],
+          "on_mismatch": "reject",
+          "on_unavailable": "report"
+        }
+      },
+      "observed": {
+        "group": null,
+        "chain_signature_oids": [
+          "1.2.840.113549.1.1.11"
+        ]
+      },
+      "expected_statuses": {
+        "key_exchange": "unavailable"
+      },
+      "expected_decision": "allow"
+    },
+    {
+      "name": "PQ leaf with classic issuer, leaf scope",
+      "policy": {
+        "version": 1,
+        "certificate_signature": {
+          "allowed_algorithms": [
+            "2.16.840.1.101.3.4.3.17"
+          ],
+          "scope": "leaf",
+          "on_mismatch": "reject",
+          "on_unavailable": "reject"
+        }
+      },
+      "observed": {
+        "group": null,
+        "chain_signature_oids": [
+          "2.16.840.1.101.3.4.3.17",
+          "1.2.840.113549.1.1.11"
+        ]
+      },
+      "expected_statuses": {
+        "certificate_signature": "match"
+      },
+      "expected_decision": "allow"
+    },
+    {
+      "name": "PQ leaf with classic issuer, chain_all",
+      "policy": {
+        "version": 1,
+        "certificate_signature": {
+          "allowed_algorithms": [
+            "2.16.840.1.101.3.4.3.17"
+          ],
+          "scope": "chain_all",
+          "on_mismatch": "reject",
+          "on_unavailable": "reject"
+        }
+      },
+      "observed": {
+        "group": null,
+        "chain_signature_oids": [
+          "2.16.840.1.101.3.4.3.17",
+          "1.2.840.113549.1.1.11"
+        ]
+      },
+      "expected_statuses": {
+        "certificate_signature": "mismatch"
+      },
+      "expected_decision": "reject"
+    },
+    {
+      "name": "classic leaf with PQ issuer, chain_any",
+      "policy": {
+        "version": 1,
+        "certificate_signature": {
+          "allowed_algorithms": [
+            "2.16.840.1.101.3.4.3.17"
+          ],
+          "scope": "chain_any",
+          "on_mismatch": "reject",
+          "on_unavailable": "reject"
+        }
+      },
+      "observed": {
+        "group": null,
+        "chain_signature_oids": [
+          "1.2.840.113549.1.1.11",
+          "2.16.840.1.101.3.4.3.17"
+        ]
+      },
+      "expected_statuses": {
+        "certificate_signature": "match"
+      },
+      "expected_decision": "allow"
+    },
+    {
+      "name": "no peer chain",
+      "policy": {
+        "version": 1,
+        "certificate_signature": {
+          "allowed_algorithms": [
+            "2.16.840.1.101.3.4.3.17"
+          ],
+          "scope": "leaf",
+          "on_mismatch": "reject",
+          "on_unavailable": "reject"
+        }
+      },
+      "observed": {
+        "group": "X25519MLKEM768",
+        "chain_signature_oids": null
+      },
+      "expected_statuses": {
+        "certificate_signature": "unavailable"
+      },
+      "expected_decision": "reject"
+    },
+    {
+      "name": "one rule reports, the other rejects",
+      "policy": {
+        "version": 1,
+        "key_exchange": {
+          "allowed_groups": [
+            "X25519MLKEM768"
+          ],
+          "on_mismatch": "report",
+          "on_unavailable": "reject"
+        },
+        "certificate_signature": {
+          "allowed_algorithms": [
+            "2.16.840.1.101.3.4.3.17"
+          ],
+          "scope": "leaf",
+          "on_mismatch": "reject",
+          "on_unavailable": "reject"
+        }
+      },
+      "observed": {
+        "group": "x25519",
+        "chain_signature_oids": [
+          "1.2.840.113549.1.1.11"
+        ]
+      },
+      "expected_statuses": {
+        "key_exchange": "mismatch",
+        "certificate_signature": "mismatch"
+      },
+      "expected_decision": "reject"
+    },
+    {
+      "name": "no rules",
+      "policy": {
+        "version": 1
+      },
+      "observed": {
+        "group": "x25519",
+        "chain_signature_oids": [
+          "1.2.840.113549.1.1.11"
+        ]
+      },
+      "expected_statuses": {},
+      "expected_decision": "allow"
+    }
+  ]
+}
