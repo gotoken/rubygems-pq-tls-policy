@@ -89,9 +89,11 @@ expect_output_excludes() {
 }
 
 # Bundler metadata requests are covered only when RubyGems has its own copy of
-# net-http and Bundler (2.5.0 or newer) uses it.
+# net-http and Bundler (2.5.0 or newer) uses it. Probe without the preloaded
+# policy, which would warn about the Bundler that the probe itself loads.
 bundler_metadata_covered() {
-  ruby -rbundler -e 'require "rubygems/request"; vendored = defined?(Gem::Net::HTTP) && !(defined?(::Net::HTTP) && Gem::Net::HTTP.equal?(::Net::HTTP)); exit(vendored && Gem::Version.new(Bundler::VERSION) >= Gem::Version.new("2.5.0") ? 0 : 1)'
+  env RUBYOPT="${RUBYGEMS_PQ_TLS_POLICY_INTEGRATION_COMPAT_RUBYOPT:-}" \
+    ruby -rbundler -e 'require "rubygems/request"; vendored = defined?(Gem::Net::HTTP) && !(defined?(::Net::HTTP) && Gem::Net::HTTP.equal?(::Net::HTTP)); exit(vendored && Gem::Version.new(Bundler::VERSION) >= Gem::Version.new("2.5.0") ? 0 : 1)'
 }
 
 # A fresh application with its own Bundler config and compact index cache.
