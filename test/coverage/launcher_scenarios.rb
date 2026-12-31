@@ -75,3 +75,13 @@ module CoverageScenarios
     c.bundle("exec", "ruby", "-e", "puts :app_ran")
   end
 end
+
+module CoverageScenarios
+  # An older supported Bundler, which fetches through net-http-persistent.
+  define("launcher-bundler-2.7", succeeded: PLAIN_REPORT) do |c|
+    c.install_local("bundler-2.7.2")
+    c.env["BUNDLER_VERSION"] = "2.7.2"
+    c.gemfile('"pqfix_app"')
+    c.bundle("install")
+  end
+end
