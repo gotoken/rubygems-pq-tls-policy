@@ -1,0 +1,130 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Connects to HOST:PORT and prints what this Ruby can observe about the handshake.
+# Usage: probe-tls-observability HOST PORT CA_FILE [SERVER_NAME]
+# PROBE_GROUPS=a:b sets SSLContext#groups= (or #ecdh_curves=) before connecting.
+
+require "openssl"
+require "socket"
+
+host, port, ca_file, server_name = ARGV
+abort "usage: #{$0} HOST PORT CA_FILE [SERVER_NAME]" unless ca_file
+server_name ||= "localhost"
+
+$stdout.sync = true
+
+def emit(key, value)
+  puts "#{key}=#{value.to_s.tr("\r\n", "  ")}"
+end
+
+def describe_error(error)
+  "#{error.class}: #{error.message}"
+end
+
+# Prints the value, or says why it is unobservable: the method is missing,
+# it returned nil, or it raised.
+def fact(key, object, method)
+  unless object.respond_to?(method)
+    return emit(key, "unobservable (api_missing)")
+  end
+
+  value = object.public_send(method)
+  return emit(key, "unobservable (returned nil)") if value.nil?
+
+  emit(key, block_given? ? yield(value) : value)
+rescue StandardError, NotImplementedError => e
+  emit(key, "unobservable (raised #{describe_error(e)})")
+end
+
+engine = defined?(RUBY_ENGINE) ? RUBY_ENGINE : "ruby"
+emit "engine", engine
+emit "ruby_version", RUBY_VERSION
+emit "engine_version", defined?(RUBY_ENGINE_VERSION) ? RUBY_ENGINE_VERSION : RUBY_VERSION
+emit "openssl_gem", defined?(OpenSSL::VERSION) ? OpenSSL::VERSION : "unknown"
+emit "openssl_library", defined?(OpenSSL::OPENSSL_LIBRARY_VERSION) ? OpenSSL::OPENSSL_LIBRARY_VERSION : OpenSSL::OPENSSL_VERSION
+if engine == "jruby"
+  require "java"
+  emit "jruby_openssl", defined?(JOpenSSL::VERSION) ? JOpenSSL::VERSION : "unknown"
+  emit "java_version", java.lang.System.getProperty("java.version")
+  emit "jdk_tls_named_groups", java.lang.System.getProperty("jdk.tls.namedGroups") || "(unset)"
+end
+
+context = OpenSSL::SSL::SSLContext.new
+context.ca_file = ca_file
+context.verify_mode = OpenSSL::SSL::VERIFY_PEER
+
+groups_setter = %i[groups= ecdh_curves=].find { |name| context.respond_to?(name) }
+emit "groups_setter", groups_setter || "api_missing"
+if ENV["PROBE_GROUPS"] && !ENV["PROBE_GROUPS"].empty?
+  emit "groups_setting", ENV["PROBE_GROUPS"]
+  begin
+    raise NotImplementedError, "no groups setter" unless groups_setter
+
+    context.public_send(groups_setter, ENV["PROBE_GROUPS"])
+    emit "groups_setting_result", "accepted"
+  rescue StandardError, NotImplementedError => e
+    emit "groups_setting_result", "raised #{describe_error(e)}"
+  end
+end
+
+status = 1
+socket = nil
+begin
+  tcp = TCPSocket.new(host, Integer(port))
+  socket = OpenSSL::SSL::SSLSocket.new(tcp, context)
+  socket.sync_close = true
+  socket.hostname = server_name
+  socket.connect
+  socket.post_connection_check(server_name)
+  emit "handshake", "ok"
+
+  if engine == "jruby"
+    # jopenssl-internal, read only: which JSSE provider built the SSLContext.
+    begin
+      provider = Java::OrgJrubyExtOpenssl::SecurityHelper.getJsseProvider
+      emit "jsse_provider", provider ? "#{provider.getName} (#{provider.java_class.name})" : "JDK default"
+    rescue StandardError, NotImplementedError => e
+      emit "jsse_provider", "unobservable (raised #{describe_error(e)})"
+    end
+  end
+
+  fact "protocol", socket, :ssl_version
+  fact("cipher", socket, :cipher) { |cipher| cipher[0] }
+  fact "group", socket, :group
+  fact "peer_sigalg", socket, :peer_sigalg
+  fact "sigalg", socket, :sigalg
+  fact("tmp_key", socket, :tmp_key) { |key| key.respond_to?(:oid) ? key.oid : key.class }
+
+  begin
+    chain = socket.peer_cert_chain
+    chain = [socket.peer_cert].compact if chain.nil? || chain.empty?
+    emit "cert_chain_length", chain.length
+    chain.each_with_index do |cert, index|
+      fact "cert_signature_algorithm.#{index}", cert, :signature_algorithm
+      begin
+        emit "cert_signature_oid.#{index}", OpenSSL::ASN1.decode(cert.to_der).value[1].value[0].oid
+      rescue StandardError, NotImplementedError => e
+        emit "cert_signature_oid.#{index}", "unobservable (raised #{describe_error(e)})"
+      end
+    end
+  rescue StandardError, NotImplementedError => e
+    emit "cert_chain_length", "unobservable (raised #{describe_error(e)})"
+  end
+
+  # TLS 1.3 servers may report client-side problems only after connect returns.
+  socket.puts "probe"
+  status = 0
+rescue StandardError, NotImplementedError => e
+  emit "handshake", "failed"
+  emit "exception_class", e.class
+  emit "exception_message", e.message
+ensure
+  begin
+    socket.close if socket
+  rescue StandardError
+    nil
+  end
+end
+
+exit status
