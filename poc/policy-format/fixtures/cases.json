@@ -676,6 +676,44 @@
         "key_exchange": "original_handshake",
         "certificate_signature": "original_handshake"
       }
+    },
+    {
+      "name": "resumption not reported by the TLS library",
+      "policy": {
+        "version": 1,
+        "key_exchange": {
+          "allowed_groups": [
+            "x25519"
+          ],
+          "on_mismatch": "reject",
+          "on_unavailable": "reject"
+        },
+        "certificate_signature": {
+          "allowed_algorithms": [
+            "2.16.840.1.101.3.4.3.17"
+          ],
+          "on_mismatch": "report",
+          "on_unavailable": "report"
+        }
+      },
+      "observed": {
+        "authenticated": "verified",
+        "tls_version": "TLSv1.2",
+        "resumed": null,
+        "group": "x25519",
+        "leaf_signature_oid": "1.2.840.113549.1.1.11"
+      },
+      "expected_statuses": {
+        "authentication": "match",
+        "key_exchange": "match",
+        "certificate_signature": "mismatch"
+      },
+      "expected_decision": "allow",
+      "expected_observed_in": {
+        "authentication": "unknown",
+        "key_exchange": "unknown",
+        "certificate_signature": "unknown"
+      }
     }
   ]
 }

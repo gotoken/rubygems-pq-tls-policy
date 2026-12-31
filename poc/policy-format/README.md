@@ -61,7 +61,7 @@ One result per TLS handshake, including rejected ones.
 - `checks` always starts with `authentication`: `match` for `verified`, `mismatch` for `unverified`, `unavailable`. Its action is `reject` when authentication is required or implied, otherwise `report`.
 - `status` is `match`, `mismatch`, `unavailable` (the API is missing or returned nothing) or `error` (evaluation failed).
 - `action` is `allow`, `report` or `reject`. `error` always gives `reject`.
-- `observed_in` is `this_handshake` or `original_handshake`. On a resumed session the certificate and its verification always come from the original handshake. The group comes from this handshake in TLS 1.3 and from the original one in TLS 1.2, where resumption has no key exchange.
+- `observed_in` is `this_handshake`, `original_handshake`, or `unknown` when the TLS library does not say whether the session was resumed (`connection.resumed` is then `null`). On a resumed session the certificate and its verification always come from the original handshake. The group comes from this handshake in TLS 1.3 and from the original one in TLS 1.2, where resumption has no key exchange.
 - `decision` is `reject` if any check rejects, otherwise `allow`.
 - A result never holds credentials, headers, paths or query strings.
 
