@@ -17,7 +17,7 @@ This gem is a tool for research, experiments and evaluation of TLS policy mechan
 
 ### Maintenance
 
-- Maintenance is best effort. There is no promised response time or support period, and fixes go into new releases only.
+- Maintenance is best effort. There is no promised response time or support period, and backports of fixes to older versions are not promised.
 - Settings, output and behavior can change between releases. The [changelog](CHANGELOG.md) lists incompatible changes.
 - It hooks private RubyGems and Bundler methods, so a new RubyGems or Bundler version can break it.
 - Bugs, including cases where a policy is not enforced as documented, are fixed in the open. They are normally described in the release notes, without a security advisory or CVE ID. See the [security policy](SECURITY.md) for what to report privately.

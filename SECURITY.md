@@ -12,7 +12,7 @@ Please report these as public issues. They are fixed in the open and described i
 
 ## Report privately
 
-Please report a problem privately to the maintainer, before any public disclosure, if it crosses a trust or privilege boundary with a third party. For example:
+Please use [GitHub's private vulnerability reporting](https://github.com/gotoken/rubygems-pq-tls-policy/security/advisories/new), before any public disclosure, if if a problem crosses a trust or privilege boundary with a third party. For example:
 
 - a server or network attacker can execute code through this gem
 - a server or network attacker can obtain credentials or other private data through this gem
