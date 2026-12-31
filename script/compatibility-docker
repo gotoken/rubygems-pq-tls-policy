@@ -2,7 +2,8 @@
 # Checks each runtime against a fixed expectation:
 #   PQC available            -> ruby trixie, TruffleRuby
 #   classic only             -> ruby bookworm (and script/classic-client-integration)
-#   observation API missing  -> JRuby
+#   observation API missing  -> JRuby on JDK 25 (it can negotiate X25519MLKEM768
+#                               but cannot report the group; JDK 21 cannot)
 # COMPAT_ONLY=name[,name] runs a subset: trixie, bookworm, jruby, truffleruby.
 set -euo pipefail
 

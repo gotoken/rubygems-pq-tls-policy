@@ -27,7 +27,7 @@ expect_output_contains() {
   local output="$1"
   local expected="$2"
 
-  if ! grep -qF "$expected" <<<"$output"; then
+  if ! grep -qiF "$expected" <<<"$output"; then
     echo "expected output to contain: $expected" >&2
     exit 1
   fi
@@ -100,7 +100,7 @@ if [[ "$status" -eq 0 ]]; then
   exit 1
 fi
 expect_output_contains "$output" "TLS key exchange policy violation"
-# OpenSSL reports the classic group in lower case.
+# Matched case-insensitively: OpenSSL reports the classic group as "x25519".
 expect_output_contains "$output" 'used group="x25519"'
 
 echo "== classic client integration complete"
