@@ -65,6 +65,7 @@ The hook is installed on `Gem::Net::HTTP`, the private copy of net-http that Rub
 On older RubyGems, which has no private copy, only connections from RubyGems' own HTTPS pool are checked.
 
 Plain `http://` connections to a gem server have no handshake to check. With a required policy they are refused before the connection is opened: sources, mirrors, redirects, `gem` commands and Bundler alike. HTTPS through an HTTP proxy (`CONNECT`) is allowed. When only observing, they are made and reported once per host. `file://` sources and local `.gem` files are not connections.
+This also refuses the plain HTTP credential lookup of an S3 `instance_profile` source, so such sources do not work under a required policy.
 
 Bundler needs [preloading](#using-with-bundler) for its metadata requests to be checked, and Bundler 2.5.6 and older is not fully covered.
 See [HTTPS connection paths](docs/https-connection-paths.md) for the full list of connections.
@@ -87,7 +88,7 @@ The gem install metadata requires:
 
 - Ruby 2.7 or newer
 - RubyGems 2.3.0 or newer
-- `openssl` gem 4.0.x
+- `openssl` gem 4.x, 4.0.0 or newer (`~> 4.0`)
 
 At runtime, enabling the policy also requires Ruby's OpenSSL extension to be backed by OpenSSL 3.5.0 or newer for the default PQ TLS group.
 The plugin checks runtime capabilities when it is enabled, including the RubyGems connection hook, `OpenSSL::SSL::SSLSocket#group`, and OpenSSL library version.
@@ -142,7 +143,7 @@ A required policy needs Bundler 2.5.7 to 4.1.4, the range that is tested. `pq-bu
 
 ### Authenticated connections
 
-A group or a certificate tells something about the gem server only if the server was identified. Each trace line ends with one of:
+A group or a certificate tells something about the gem server only if the server was identified. Each trace line has one of these, followed only by `local_port=`:
 
 | Field | Meaning |
 |---|---|

@@ -103,6 +103,8 @@ With a policy configured:
   launched process, such as `bundle console`, fails with `You have already
   activated openssl ...` when the Gemfile locks another openssl version,
   although stock `bundle console` works.
+- Under a required policy RubyGems' S3 `instance_profile` credential lookup,
+  plain HTTP to `169.254.169.254`, is refused, so such sources do not work.
 - While a policy is configured, `Kernel.exec` and `Kernel.load` are wrapped
   in the launched process, including an application that `bundle exec` loads
   in-process. They only act after a policy failure, where they exit instead.
