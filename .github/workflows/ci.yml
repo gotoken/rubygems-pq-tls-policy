@@ -47,6 +47,7 @@ jobs:
       matrix:
         ruby:
           - "4.0"
+          - "4.1"
 
     steps:
       - uses: actions/checkout@v5
