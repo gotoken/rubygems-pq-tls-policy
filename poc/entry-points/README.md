@@ -1,151 +1,148 @@
-# Where a TLS policy can be selected (PoC, #29)
+# Where a TLS policy can be selected and delivered (PoC, #29)
 
-Experimental. Not part of the released gem; `lib/` is unchanged. Every setting
-name below marked *proposed* is read by this PoC only.
+Experimental. Not part of the released gem; `lib/` is unchanged. Setting names
+marked *proposed* are read by this PoC only.
 
-## Order of events
-
-Traced on Ruby 4.1.0 with RubyGems/Bundler 4.1.4 and with RubyGems master
-28f0c18b (4.2.0.dev): the order was the same in all 18 scenarios.
-`plugins` means installed `*_plugin.rb` files; every HTTPS connection is to a
-local fixture in a container without network.
-
-| Caller | Last place a policy can be selected before connecting | Order up to the first connection | Read by then |
-|---|---|---|---|
-| `gem install`/`fetch` | gemrc, plugins | gemrc, plugins, fetcher, **connect** | gemrc, env |
-| `bundle install`/`update` | Bundler settings, Gemfile | settings, Gemfile, gemrc, fetcher, **connect**, then plugins | all |
-| `bundle lock`/`outdated` | Bundler settings, Gemfile | settings, Gemfile, gemrc, **connect** (plugins never loaded) | all |
-| `bundle exec`, auto-install off | -- | no connection | |
-| `bundle exec`, auto-install on | settings, Gemfile | settings, Gemfile, `reset!`, settings, Gemfile, gemrc, **connect** | all |
-| `bundle install`, locked Bundler missing | env, settings only | settings, gemrc, **connect**, `exec`, then as `install` | **not Gemfile**, not plugins |
-| `plugin` line in Gemfile | during Gemfile evaluation | settings, Gemfile, gemrc, **connect** | Gemfile only partly |
-| library using `Gem::RemoteFetcher` | the caller's own code | gemrc, fetcher, **connect** (no plugins) | gemrc, env |
-| `bundler/inline` | the script, before `gemfile` | `reset!`, settings, inline block, `fork`, gemrc, **connect** (in the child), `reset!`, **connect** (parent) | env, settings |
-| `bundler/setup`, auto-install off | -- | no connection | |
-| `bundler/setup`, auto-install on | settings, Gemfile | settings, Gemfile, `reset!`, settings, Gemfile, gemrc, **connect** | all |
-| `bundler/setup`, auto-install on, locked Bundler missing | settings, Gemfile | ..., Gemfile, `reset!`, gemrc, **connect**, `exec` of **the application script**, all again | all |
+Traced on Ruby 4.1.0 with RubyGems/Bundler 4.1.4 and master 28f0c18b; the
+matrices ran on stock 4.1.4 and master with a stand-in client, and on master
+with the #28 patch plus `process-requirements.patch`.
 
 ## Findings
 
-1. In Bundler, gemrc is read lazily, at the first remote fetch and after the
-   Gemfile. Plugins load after the first metadata connection, or never.
-2. Before Bundler fetches its own locked version, only env, `.bundle/config`
-   (project and user) and `Gemfile.lock` have been read. The Gemfile has not,
-   except under `bundler/setup` auto-install.
-3. `require "bundler/setup"` can fetch a Bundler and `exec` the application
-   script again. Code before the `require` runs twice; in-process state is lost.
-4. RubyGems activates an installed Bundler matching `BUNDLED WITH` without any
-   re-exec. So the project picks which Bundler version runs, including old ones
-   that use the unhooked `::Net::HTTP`.
-5. Project input is read before the first connection: `.bundle/config`, which
-   **takes precedence over environment variables** for every Bundler setting
-   (temporary > local > env > global); the Gemfile, which is Ruby code; and
-   `Gemfile.lock`. `BUNDLE_APP_CONFIG` moves the "local" file (the official
-   Ruby images set it to `/usr/local/bundle`).
-6. User/administrator input: environment, `~/.gemrc` or XDG gemrc, the system
-   gemrc (`/usr/local/etc/gemrc` in this image), `GEMRC` files, and
-   `~/.bundle/config`. There is no project-level gemrc.
+1. A `RUBYOPT=-r` boot file (stand-in for `gem`/`bundle` doing this themselves)
+   covers all 14 callers tested. A `rubygems_plugin.rb` covers only `gem`.
+2. Selection can be captured at startup and resolved at the first connection:
+   no OpenSSL, parser or gem is loaded before that.
+3. A project can turn Bundler's certificate verification off or swap its trust
+   anchors (`.bundle/config`), ahead of the user's environment. The application
+   layer must handle it; a policy checked after the handshake is not enough for
+   a swapped CA.
+4. Bundler fetches its locked version before the Gemfile, and re-executes. Only
+   state in the environment or files survives that.
+5. A Gemfile is Ruby code and can disarm any in-process policy.
 
-## Which policy reaches which caller
+## Order of events
 
-Server offering only X25519, policy requiring X25519MLKEM768. "Reached" means
-refused with no request at the server.
-
-| Delivery | Reached | Missed (requests sent) |
+| Caller | Order up to the first connection (`C`) | Project input read before `C` |
 |---|---|---|
-| launcher (`bin/policy-exec`, sets env and `RUBYOPT=-r`) | all 14 callers, stock 4.1.4 and patched master | none |
-| `rubygems_plugin.rb` + env, existing API | `gem install`, `gem fetch` | every Bundler caller (lock/outdated/plugin succeed), library (succeeds) |
+| `gem install`/`fetch` | gemrc, plugins, `C` | none |
+| `bundle install`/`update`/`lock`/`outdated` | settings, Gemfile, gemrc, `C` | `.bundle/config`, Gemfile, lockfile |
+| `bundle exec`, `bundler/setup`, auto-install on | settings, Gemfile, `reset!`, Gemfile, gemrc, `C` | the same |
+| `bundle install`, locked Bundler missing | settings, gemrc, `C`, `exec`, again | `.bundle/config`, lockfile |
+| the same under `bundler/setup` | ..., Gemfile, `C`, `exec` of **the application script** | all |
+| `plugin` line in Gemfile | `C` while the Gemfile is evaluated | all |
+| library using `Gem::RemoteFetcher` | gemrc, `C` | none |
+| `bundler/inline` | settings, inline block, `fork`, gemrc, `C` | settings, the script |
 
-The callers: the two `gem` commands; bundle install, update, lock, outdated,
-exec with auto-install, version switch, plugin; library; inline; setup with
-auto-install (with and without a version switch); `bundle exec` subprocess.
-With a compliant server all 14 proceed under the launcher.
+Plugins load after Bundler's metadata connection, or never. RubyGems activates
+an installed Bundler matching `BUNDLED WITH` without any re-exec.
 
-## Handing over data
+## Library and application
 
-`PocEntry.configure` resolves sources at boot and hands plain policies to a
-client: the #28 `Gem::TLSPolicy` when present, else a stub that hooks
-`Gem::Net::HTTP#connect` and records arrival. `PocEntry.use(hash)` is the
-explicit caller argument (`examples/library.rb`).
+**Library** (`lib/poc_entry.rb`): `PocEntry.use(hash)` takes declarative data
+and reads no configuration. It adds to what is required; refusal is rescuable.
 
-| Convention | Scope, lifetime | Verdict |
-|---|---|---|
-| gemrc `tls_policy:` (*proposed*) | system/user; re-read by every process | read per file: in the merged `Gem.configuration` a user file overrides the system one, and `--norc` drops both |
-| `RUBYGEMS_TLS_POLICY` (*proposed*, path list) | process tree; survives re-exec and subprocesses if set before Bundler loads | used; appending adds a requirement |
-| `bundle config` key | project file beats env and user | not used; a project `BUNDLE_TLS_POLICY` is ignored with a warning |
-| CLI option (not prototyped) | one command; survives re-exec through `ARGV`, not subprocesses | needs `gem`/`bundle` changes; an older locked Bundler would not know it |
-| explicit argument | the process and forks; lost at `exec` | libraries only |
-| launcher (stand-in; `pq-bundle` is separate work) | what it starts | covers everything traced; opt-in, running `bundle` directly skips it |
+**Application** (`lib/poc_entry/application.rb`, started by `boot.rb`): chooses
+by the commands' own conventions, before project code runs.
 
-Precedence: there is none. Each trusted source **adds** a requirement and a
-connection must pass all of them, so no source can relax another.
-
-## Trust rule
-
-Project data cannot select or change a policy: only env, system gemrc, user
-gemrc and `GEMRC` files are read, paths must be absolute (no lookup inside the
-project), and the selection is made at boot, before project code. Tested:
-project `.bundle/config`, a permissive user env or gemrc against a system
-requirement, `--norc`, the launcher option against env, a Gemfile deleting
-`ENV`. A system gemrc is a default, **not** protection from the user, who can
-unset the launcher. A Gemfile is Ruby code and can disarm the client (the test
-reproduces it). Restrict-only project policies would be safe with the same
-conjunction, but are not enabled. No source fetches anything: only local files.
-
-## Outcomes
-
-| Case | Outcome |
+| Source | Note |
 |---|---|
-| no policy | nothing further loaded, no output |
-| relative path, missing file, not JSON, unknown key or version | exit 1 before any handshake; never treated as "no policy" |
-| client unavailable, policy can reject | refuse; report-only policy: warn and continue (unit test only) |
-| report-only mismatch | one line per handshake, continues |
-| refusal | one line, exit 1 (CLI) or a rescuable exception (`PocEntry.use`) |
+| `RUBYGEMS_TLS_POLICY` (*proposed*, path list) | survives re-exec and subprocesses; a launcher appends to it |
+| `tls_policy: /path` in system, user and `GEMRC` gemrc (*proposed*) | read per file: in merged `Gem.configuration` a user file overrides the system one and `--norc` drops both |
+| `bundle config` | not used: the project file beats env and user. `BUNDLE_TLS_POLICY` there is warned about and ignored |
+| CLI option | not prototyped: needs `gem`/`bundle` changes, unknown to an older locked Bundler |
 
-```
-[tls-policy] reject index.rubygems.org:443 (RUBYGEMS_TLS_POLICY) key_exchange=mismatch(x25519) reject: x25519 is not in allowed_groups
-```
+Every trusted source **adds** a requirement; none overrides. Paths are absolute. Tested: project config, a permissive user env/gemrc against a system
+requirement, `--norc`, the launcher option against env, a Gemfile deleting
+`ENV`. A system gemrc is a default, not protection from the user. No source
+fetches anything.
 
-Lines come from result fields only; a source URL with a password was checked
-not to appear in trace-only and refusal output.
+**Captured at startup:** env values, the raw bytes of each named policy file,
+and gemrc path lines (one form only; any other mention is unusable, never
+"absent"). Later `ENV`, `chdir` or file changes do not alter it (tested). Each
+new process captures again. **Resolved at the first connection,** under a lock:
+parse, validate, load the client; a failure is kept and refuses every later
+connection. **Trade-off:** a broken policy is silent until something connects.
+The JSON parser is PoC code (`json.rb`, no escapes or fractions): `require
+"json"` would activate the default gem before Bundler picks the project's.
+Pinned `json 99.0.0` works under `bundler/setup` and `bundler/inline`.
 
-## Startup work
+## Verification settings (`test/tls_settings.sh`)
 
-`$LOADED_FEATURES` / activated specs, `ruby -e` on 4.1.0, patched master:
-no boot 36 / 0; boot without policy 52 / 1 (reading gemrc); with policy
-62 / 2. The stock stub loads `Gem::Net::HTTP` eagerly (91 / 3). Boot activates
-default gems (`etc`, `json`) before Bundler resolves; a conflict with a Gemfile
-that pins another version is possible and untested.
+Server certificate from an untrusted CA. "Sends" = requests go out.
 
-## What existing APIs cannot do
+| Setting | Controlled by | Paths that send without a policy | With `require_authenticated` |
+|---|---|---|---|
+| `.bundle/config` verify mode 0 or CA | **project** | Bundler metadata and download (beats env `VERIFY_PEER`) | none; setting ignored with a warning |
+| env or `~/.bundle/config` verify mode 0 | user | Bundler metadata and download | none |
+| gemrc, `GEMRC` `ssl_verify_mode: 0` | user/admin | `gem`, Bundler metadata and download | none |
+| env, `~/.bundle/config` CA | user | Bundler paths | same: the user's choice stands |
+| gemrc `ssl_ca_cert` | user/admin | all | same |
 
-1. Get data into Bundler before its first connection, short of `RUBYOPT`.
-2. Get data into fetchers that RubyGems and Bundler construct themselves. #28
-   takes constructor arguments; `process-requirements.patch` (on top of it)
-   adds an append-only process list that every connection also has to pass,
-   and puts it in the pool keys.
-3. Combine two policies in one: `leaf` and `chain_any` rules, or two actions on
-   different lists, do not merge. The patch checks a list instead.
-4. Report in time: results are only stored, and `exec` skips `at_exit`. The
-   PoC overrides `Results#record` on its own instance.
-5. Fail cleanly: a `StandardError` refusal is swallowed by Bundler's
-   self-install or ends in its unexpected-error report, and the plugin loader
-   swallows a provider's error and carries on. The CLI path exits instead.
-6. Bundler's own `ssl_verify_mode` and `ssl_ca_cert` are ordinary settings, so
-   a project file can override them; a policy only adds checks after them.
+Same results on 4.1.4 and master. `gem` ignores all `BUNDLE_*`. For the
+project rows the application sets `VERIFY_PEER` and a store built from system,
+RubyGems, gemrc and user Bundler CA settings on the connection. A policy with
+any `reject` action implies authentication. Plain HTTP under a required policy
+is refused before connecting. All 14 callers with project verify mode 0 send
+nothing under the launcher.
+
+## Lifetime (`test/lifecycle.sh`)
+
+| Across | Env/gemrc selection (boot via `RUBYOPT`) | `PocEntry.use` |
+|---|---|---|
+| `fork` | kept | kept |
+| `exec`, `spawn`, `with_unbundled_env` | captured again | lost |
+| Bundler version re-exec | captured again | lost (the script may call it again) |
+| cleared environment, or no `RUBYOPT` | **lost** | lost |
+
+An open pooled connection is not re-checked or re-reported, also after `fork`.
+
+The process-wide append-only list is a prototype. Alternatives, not built:
+
+| Alternative | Cost |
+|---|---|
+| application-owned context passed down | about 20 places obtain a fetcher or pool, most through the `Gem::RemoteFetcher.fetcher` singleton |
+| fiber-storage scope | ends with its block while pooled connections and threads outlive it |
+| set-once `Gem.configuration` entry | replaceable by any code; merged files override each other |
+
+## Startup
+
+Processes that connect to nothing, measured with `script/startup-cost` of
+`research/startup-cost` (stock 4.1.4, and the patched master). "Policy" means
+the boot file with a policy configured.
+
+| Case | No policy | Policy | Activated specs, parsers, OpenSSL |
+|---|---|---|---|
+| `ruby`, `gem`, `bundle`, `bundle exec` | +3 features | +3 features | none added |
+| `ruby --disable-gems` | +4 (with `rbconfig`) | +4 | none; `Gem` stays undefined |
+
+A three-round timing trial was noise-bound and supports no claim.
+
+## Outcomes and output
+
+No policy: no output. Unusable policy: refused before TCP. Report-only: one
+line per handshake. Refusal: one line, then the client's `ViolationError` (a
+`SecurityError`) or, with the stand-in, a `SystemExit`. Lines use result fields
+only; a source URL password was checked not to appear.
+
+## Limits and open questions
+
+- RubyGems has no way to get data into Bundler before its first connection
+  short of `RUBYOPT`, nor into fetchers it builds itself (the patch here).
+- The stand-in does not check a requirement added after a connection is pooled,
+  and does not detect a verify callback that accepts a failure.
+- Results are only stored and `exec` skips `at_exit`: the PoC overrides
+  `Results#record` to print. Should the client offer that?
+- Should the applications replace project verification settings, or refuse?
+- Untested: Bundler 2.4 or older (`::Net::HTTP`), proxies, `gem push`,
+  redirects, resumption, Windows paths, non-CRuby, the real `pq-bundle`.
 
 ## Run
-
 ```sh
-gem fetch bundler -v 4.1.3                 # in an empty directory, DIR
-test/run.sh DIR [IMAGE]                    # unit tests and caller matrix, no network
-trace/run.sh /tmp/out DIR [IMAGE]          # order of events
-python3 -I trace/normalize.py /tmp/out
+test/run.sh DIR [IMAGE]            # no network; DIR holds bundler-4.1.3.gem
+trace/run.sh /tmp/out DIR [IMAGE]  # order of events
 ```
 
 For master or the patched tree, run `ruby setup.rb` in a copy (with #28's
 `rubygems.patch`, then `process-requirements.patch`), commit the image and pass
 it as IMAGE.
-
-Untested: locked Bundler 2.4 or older (uses `::Net::HTTP`), proxies, `gem push`,
-redirects, resumed sessions, non-CRuby, the real `pq-bundle` launcher.
