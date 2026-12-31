@@ -279,9 +279,10 @@ class InstallTest < Minitest::Test
   end
 
   def run_ruby(env, script, stream: :out)
-    clean = ENV.keys.grep(/\ARUBYGEMS_GEM_SERVER_TLS_/).map { |key| [key, nil] }.to_h
-    # Keep `bundle exec` from loading Bundler into the child.
-    clean.merge!("RUBYOPT" => nil, "RUBYLIB" => nil)
+    # Also drop what `bundle exec` sets (RUBYOPT, BUNDLER_SETUP, ...), which
+    # would load Bundler into the child.
+    clean = ENV.keys.grep(/\A(RUBYGEMS_GEM_SERVER_TLS_|BUNDLE|RUBY(OPT|LIB)\z)/)
+      .map { |key| [key, nil] }.to_h
 
     Tempfile.create("stdout") do |out|
       Tempfile.create("stderr") do |err|
