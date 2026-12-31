@@ -18,10 +18,10 @@ module PoCPKI
     key.is_a?(OpenSSL::PKey::RSA) || key.is_a?(OpenSSL::PKey::EC) ? "SHA256" : nil
   end
 
-  def cert(subject, key, issuer: nil, issuer_key: nil, ca: false, serial: rand(1 << 62))
+  def cert(subject, key, issuer: nil, issuer_key: nil, ca: false, san: "DNS:localhost,IP:127.0.0.1")
     c = OpenSSL::X509::Certificate.new
     c.version = 2
-    c.serial = serial
+    c.serial = rand(1 << 62)
     c.subject = OpenSSL::X509::Name.parse("/CN=#{subject}")
     c.issuer = issuer ? issuer.subject : c.subject
     c.public_key = key
@@ -33,7 +33,7 @@ module PoCPKI
     c.add_extension(ef.create_extension("basicConstraints", ca ? "CA:TRUE" : "CA:FALSE", true))
     c.add_extension(ef.create_extension("keyUsage", ca ? "keyCertSign,cRLSign" : "digitalSignature", true))
     c.add_extension(ef.create_extension("subjectKeyIdentifier", "hash"))
-    c.add_extension(ef.create_extension("subjectAltName", "DNS:localhost,IP:127.0.0.1")) unless ca
+    c.add_extension(ef.create_extension("subjectAltName", san)) unless ca
     signer = issuer_key || key
     c.sign(signer, digest_for(signer))
     c
@@ -43,13 +43,13 @@ module PoCPKI
 
   # Each *_alg is the key type of that certificate, so the signature on a
   # certificate is made with its issuer's algorithm.
-  def chain(root_alg: :rsa, intermediate_alg: :rsa, leaf_alg: :rsa, name: "poc")
+  def chain(root_alg: :rsa, intermediate_alg: :rsa, leaf_alg: :rsa, name: "poc", san: "DNS:localhost,IP:127.0.0.1")
     rk = key(root_alg)
     root = cert("#{name} root", rk, ca: true)
     ik = key(intermediate_alg)
     inter = cert("#{name} intermediate", ik, issuer: root, issuer_key: rk, ca: true)
     lk = key(leaf_alg)
-    leaf = cert("localhost", lk, issuer: inter, issuer_key: ik)
+    leaf = cert("localhost", lk, issuer: inter, issuer_key: ik, san: san)
     Chain.new(root, rk, inter, ik, leaf, lk)
   end
 end
