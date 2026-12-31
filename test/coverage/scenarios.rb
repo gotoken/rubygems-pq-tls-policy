@@ -472,7 +472,9 @@ module CoverageScenarios
       checks["certificate_verdict"] = output.scan(/cert_pq=(true|false)/).flatten.uniq == [expected.to_s]
     end
 
-    if scenario.name.start_with?("old-bundler") && mode != "none"
+    # Only observing never stops an older Bundler.
+    observing = %w[observe trace-cert].include?(mode)
+    if scenario.name.start_with?("old-bundler") && mode != "none" && !observing
       # Either covered like any other run, or refused without unchecked requests.
       outcome = succeeded ? "covered" : "refused"
       checks["refusal_message"] = output.match?(REFUSAL) unless succeeded
