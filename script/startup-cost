@@ -1,0 +1,108 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Startup cost of each way of delivering the policy. See test/startup/README.md.
+
+require "json"
+require "open3"
+require "optparse"
+require_relative "../test/startup/report"
+
+ROOT = File.expand_path("..", __dir__)
+IMAGE = ENV.fetch("STARTUP_IMAGE", "ruby:4.1.0-trixie")
+STOCK_ENTRIES = %w[stock plugin-unset plugin-enforce preload-enforce pq-bundle binstub].freeze
+# tree => [patches applied to RubyGems master, entries]
+TREES = {
+  "stock" => [nil, STOCK_ENTRIES],
+  "master" => [[], %w[stock]],
+  "master-client" => [%w[client], %w[stock]],
+  "master-client-process" => [%w[client process], %w[stock poc-unset poc-enforce]]
+}.freeze
+
+options = { trees: TREES.keys, rounds: 0, rubygems: nil, gem: nil, output: nil }
+OptionParser.new do |o|
+  o.banner = "usage: script/startup-cost --rubygems CHECKOUT [options]"
+  o.on("--rubygems DIR", "RubyGems git checkout (read only)") { |v| options[:rubygems] = v }
+  o.on("--rubygems-revision REV") { |v| options[:revision] = v }
+  o.on("--trees LIST") { |v| options[:trees] = v.split(",") }
+  o.on("--gem FILE", "policy gem to measure (default: built from this checkout)") { |v| options[:gem] = File.expand_path(v) }
+  o.on("--rounds N", Integer, "timing rounds; 0 (default) collects features only") { |v| options[:rounds] = v }
+  o.on("--output DIR", "where to write results (default: tmp/startup/results)") { |v| options[:output] = File.expand_path(v) }
+end.parse!
+abort "--rubygems is required for master trees" if options[:trees] != ["stock"] && !options[:rubygems]
+
+def sh(*command)
+  output, status = Open3.capture2(*command)
+  abort "failed: #{command.join(' ')}" unless status.success?
+  output
+end
+
+work = "#{ROOT}/tmp/startup"
+output = options[:output] || "#{work}/results"
+system("rm", "-rf", "#{work}/in")
+system("mkdir", "-p", "#{work}/in", output)
+
+revisions = { "repository" => sh("git", "-C", ROOT, "rev-parse", "HEAD").strip }
+{ "client" => ["poc/policy-client", "poc/policy-client"], "process" => ["poc/entry-points", "poc/entry-points"] }
+  .each do |name, (branch, path)|
+    revisions[branch] = sh("git", "-C", ROOT, "rev-parse", "origin/#{branch}").strip
+    system("mkdir", "-p", "#{work}/in/#{name}")
+    sh("sh", "-c", "git -C '#{ROOT}' archive origin/#{branch} #{path} | tar -x -C '#{work}/in/#{name}' --strip-components=2")
+  end
+if options[:rubygems]
+  revision = sh("git", "-C", options[:rubygems], "rev-parse", options[:revision] || "HEAD").strip
+  revisions["ruby/rubygems"] = revision
+  system("mkdir", "-p", "#{work}/in/rubygems")
+  sh("sh", "-c", "git -C '#{options[:rubygems]}' archive #{revision} | tar -x -C '#{work}/in/rubygems'")
+end
+
+containers = {}
+at_exit { containers.each_value { |id| Open3.capture2e("docker", "rm", "-f", id) } }
+
+options[:trees].each do |tree|
+  patches, entries = TREES.fetch(tree)
+  warn "setting up #{tree}"
+  id = sh("docker", "run", "-d", "--network", "none", "-v", "#{ROOT}:/work:ro", "-v", "#{work}/in:/in:ro",
+    "-e", "STARTUP_ENTRIES=#{entries.join(',')}", "-e", "STARTUP_POC=/in/process", IMAGE, "sleep", "7200").strip
+  containers[tree] = id
+  if patches
+    files = { "client" => "/in/client/rubygems.patch", "process" => "/in/process/process-requirements.patch" }
+    apply = patches.map { |p| "git apply --exclude=Manifest.txt #{files.fetch(p)}" }
+    sh("docker", "exec", id, "sh", "-ec", ["cp -r /in/rubygems /tmp/src", "cd /tmp/src", *apply,
+      "ruby setup.rb --no-document >/tmp/setup.log 2>&1"].join("\n"))
+  end
+  gem_file = "/tmp/policy.gem"
+  if options[:gem]
+    sh("docker", "cp", options[:gem], "#{id}:#{gem_file}")
+  else
+    sh("docker", "exec", "-w", "/work", id, "gem", "build", "rubygems-pq-tls-policy.gemspec", "--output", gem_file)
+  end
+  sh("docker", "exec", id, "ruby", "/work/test/startup/measure.rb", "setup", "/tmp/startup", gem_file)
+end
+
+measure = lambda do |tree, *arguments|
+  sh("docker", "exec", containers.fetch(tree), "ruby", "/work/test/startup/measure.rb", *arguments)
+end
+
+versions = options[:trees].to_h { |tree| [tree, JSON.parse(measure.call(tree, "versions"))] }
+environment = { "image" => ENV.fetch("STARTUP_IMAGE_NAME", IMAGE), "revisions" => revisions, "trees" => versions }
+features = options[:trees].flat_map do |tree|
+  warn "features #{tree}"
+  JSON.parse(measure.call(tree, "features", "/tmp/startup")).map { |r| { "tree" => tree }.merge(r) }
+end
+StartupReport.write_features(output, environment, features)
+
+if options[:rounds] > 0
+  samples = []
+  # Round 0 warms caches and is dropped. Trees alternate within every round.
+  (0..options[:rounds]).each do |round|
+    warn "timing round #{round}/#{options[:rounds]}"
+    options[:trees].rotate(round).each do |tree|
+      measure.call(tree, "time", "/tmp/startup", round.to_s).each_line do |line|
+        samples << { "tree" => tree }.merge(JSON.parse(line)) if round > 0
+      end
+    end
+  end
+  StartupReport.write_timing(output, environment, samples)
+end
+warn "results in #{output}"
