@@ -1,0 +1,77 @@
+# frozen_string_literal: true
+
+# Scenarios for what only pq-bundle and the generated binstub promise: the
+# policy read at launch stays, and a policy failure Bundler recovers from
+# still fails the command and is reported without Bundler's issue template.
+
+require_relative "scenarios"
+
+module CoverageScenarios
+  TEMPLATE = "ERROR REPORT TEMPLATE"
+  # Counts as a success, which fails a noncompliant run, if Bundler's issue
+  # template was printed.
+  PLAIN_REPORT = ->(statuses, output) { statuses.all?(&:zero?) || output.include?(TEMPLATE) }
+  APP_RAN = ->(statuses, output) { statuses.all?(&:zero?) && output.include?("app_ran") }
+
+  def self.drop_policy_in_gemfile(context)
+    path = "#{context.app}/Gemfile"
+    drop = ENV.keys.grep(/\ARUBYGEMS_GEM_SERVER_TLS_/).push("RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY")
+      .uniq.map { |name| "ENV.delete(#{name.dump})\n" }.join
+    File.write(path, drop + File.read(path))
+  end
+
+  define("launcher-policy-removed-by-gemfile") do |c|
+    c.gemfile('"pqfix_app"')
+    drop_policy_in_gemfile(c)
+    c.bundle("install")
+  end
+
+  define("launcher-policy-removed-then-version-switch") do |c|
+    c.gemfile('"pqfix_base"')
+    drop_policy_in_gemfile(c)
+    c.lockfile({ "pqfix_base" => "1.0.0" }, bundled_with: "4.1.3")
+    c.bundle("install")
+  end
+
+  # Bundler gives up on the locked version and needs nothing else from a
+  # server, so it would exit 0.
+  define("launcher-recovered-violation-fails", variants: %w[noncompliant], noncompliant: RUBYGEMS_ORG) do |c|
+    c.install_local("pqfix_base-1.0.0")
+    locked_to(c, "4.1.3")
+  end
+
+  define("launcher-update-bundler", noncompliant: RUBYGEMS_ORG) do |c|
+    c.install_local("pqfix_base-1.0.0")
+    c.gemfile('"pqfix_base"')
+    c.lockfile({ "pqfix_base" => "1.0.0" })
+    c.bundle("update", "--bundler", "4.1.3")
+  end
+
+  define("launcher-plain-report", variants: %w[noncompliant], succeeded: PLAIN_REPORT) do |c|
+    c.gemfile('"pqfix_app"')
+    c.bundle("install")
+  end
+
+  define("launcher-plain-report-after-recovery", variants: %w[noncompliant], noncompliant: RUBYGEMS_ORG,
+    succeeded: PLAIN_REPORT) do |c|
+    c.gemfile('"pqfix_base"')
+    c.lockfile({ "pqfix_base" => "1.0.0" }, bundled_with: "4.1.3")
+    c.bundle("install")
+  end
+
+  # auto_install fetches the locked Bundler and the gems before the command runs.
+  define("launcher-exec-auto-install", succeeded: APP_RAN) do |c|
+    c.env["BUNDLE_AUTO_INSTALL"] = "true"
+    c.gemfile('"pqfix_app"')
+    c.lockfile({ "pqfix_app" => "1.0.0", "pqfix_base" => "1.0.0" }, dependencies: ["pqfix_app"], bundled_with: "4.1.3")
+    c.bundle("exec", "ruby", "-e", "puts :app_ran")
+  end
+
+  define("launcher-exec-auto-install-bundler-source", variants: %w[noncompliant], noncompliant: RUBYGEMS_ORG,
+    succeeded: APP_RAN) do |c|
+    c.env["BUNDLE_AUTO_INSTALL"] = "true"
+    c.gemfile('"pqfix_app"')
+    c.lockfile({ "pqfix_app" => "1.0.0", "pqfix_base" => "1.0.0" }, dependencies: ["pqfix_app"], bundled_with: "4.1.3")
+    c.bundle("exec", "ruby", "-e", "puts :app_ran")
+  end
+end

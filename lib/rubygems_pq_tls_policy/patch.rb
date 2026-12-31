@@ -15,6 +15,7 @@ module Gem
           Gem::PqTlsPolicy.check_net_http_connection!(self) if !respond_to?(:use_ssl?) || use_ssl?
           result
         rescue Gem::PqTlsPolicy::Error
+          Gem::PqTlsPolicy.skip_bundler_issue_template
           close_pq_tls_policy_socket
           raise
         ensure

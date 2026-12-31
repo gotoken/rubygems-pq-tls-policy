@@ -22,4 +22,4 @@ done
 
 exec docker run --rm --network none "${hosts[@]}" \
   -v "$ROOT:/work" -w /work -v "$CACHE:/bundler-gems:ro" -e BUNDLER_GEMS_DIR=/bundler-gems \
-  "$IMAGE" ruby test/coverage/run "$@"
+  "$IMAGE" ruby "${COVERAGE_RUN:-test/coverage/run}" "$@"

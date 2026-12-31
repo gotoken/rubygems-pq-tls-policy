@@ -34,6 +34,7 @@ module Gem
           super
         rescue Gem::PqTlsPolicy::Error => e
           Launcher.record_failure(e)
+          Gem::PqTlsPolicy.skip_bundler_issue_template
           raise
         end
 
@@ -60,7 +61,7 @@ module Gem
             abort "#{PREFIX} cannot set up the TLS policy, so Bundler was not started: " \
               "#{e.message} (#{e.class})"
           end
-          load_bundler(requirement)
+          run_bundler(requirement)
         end
 
         # True when anything is enforced or reported, a trace variable alone included.
@@ -174,6 +175,24 @@ module Gem
           elsif version.release >= UNTESTED_BUNDLER
             warn "#{PREFIX} warning: Bundler #{version} is newer than the versions tested with this policy."
           end
+        end
+
+        # After a policy failure Bundler's own error report is off, so an
+        # error that ends Bundler arrives here. The summary is printed at exit.
+        def run_bundler(requirement)
+          load_bundler(requirement)
+        rescue StandardError, ScriptError => e
+          raise unless failure
+
+          warn "#{PREFIX} Bundler stopped with #{e.class}." unless e.is_a?(Gem::PqTlsPolicy::Error)
+          exit bundler_exit_status(e)
+        end
+
+        def bundler_exit_status(error)
+          status = ::Bundler::FriendlyErrors.exit_status(error) if defined?(::Bundler::FriendlyErrors)
+          status.is_a?(Integer) && status.nonzero? ? status : 1
+        rescue StandardError
+          1
         end
 
         def load_bundler(requirement)

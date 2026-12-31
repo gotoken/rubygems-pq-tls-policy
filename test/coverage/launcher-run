@@ -1,0 +1,9 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# test/coverage/run with the launcher scenarios added:
+#   COVERAGE_RUN=test/coverage/launcher-run script/coverage-docker --entry pq-bundle ...
+
+require_relative "launcher_scenarios"
+
+exit(CoverageScenarios.main(ARGV))

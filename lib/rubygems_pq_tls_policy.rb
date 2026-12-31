@@ -56,6 +56,16 @@ module Gem
         @installed == true
       end
 
+      # Bundler prints errors it does not know inside its issue report
+      # template. A policy error is not a Bundler bug and is reported as is.
+      def skip_bundler_issue_template
+        return unless defined?(::Bundler::FriendlyErrors)
+
+        ::Bundler::FriendlyErrors.disable! if ::Bundler::FriendlyErrors.respond_to?(:disable!)
+      rescue StandardError
+        nil
+      end
+
       def warn_unavailable(message)
         warn "[rubygems:tls] #{message}" if config.trace?
       end
