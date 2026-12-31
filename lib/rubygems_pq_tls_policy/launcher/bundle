@@ -1,0 +1,17 @@
+# frozen_string_literal: true
+
+# Internal entry point of pq-bundle and of the binstub written by
+# pq-bundle-binstub. Not a command: run one of those instead.
+#
+# The file is named "bundle" and is not executable on purpose. RubyGems reads
+# File.basename($0) to pick the Bundler version, and when Bundler restarts
+# itself it runs `ruby $0` again, which brings it back here.
+
+begin
+  require_relative "../launcher"
+rescue StandardError, ScriptError => e
+  abort "[rubygems:tls] cannot load the TLS policy launcher, so Bundler was not started: " \
+    "#{e.message} (#{e.class})"
+end
+
+Gem::PqTlsPolicy::Launcher.start
