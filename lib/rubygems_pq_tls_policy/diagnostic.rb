@@ -25,19 +25,18 @@ module Gem
         io.puts "rubygems_http_pool=#{http_pool&.private_method_defined?(:setup_connection) ? 'available' : 'unavailable'}"
         io.puts "ssl_context_groups_setter=#{context&.respond_to?(:groups=) ? 'available' : 'unavailable'}"
 
-        policy_runtime = Gem::PqTlsPolicy.openssl_runtime_version_at_least?(3, 5, 0) &&
-          socket&.method_defined?(:group) &&
-          https_pool&.private_method_defined?(:setup_connection) &&
-          http_pool&.private_method_defined?(:setup_connection)
-        io.puts "pq_tls_policy_runtime=#{policy_runtime ? 'available' : 'unavailable'}"
+        # Same check as enabling the policy, so both lines below always agree.
+        key_exchange_error = runtime_error(Config::POLICY_ENV => "pq_required")
+        io.puts "pq_tls_policy_runtime=#{key_exchange_error ? 'unavailable' : 'available'}"
 
         io.puts "peer_sigalg=#{socket&.method_defined?(:peer_sigalg) ? 'available' : 'unavailable'}"
         io.puts "gem_net_http=#{gem_net_http}"
         io.puts "rubygems=#{Gem::VERSION}"
         bundler = default_bundler_version
         io.puts "bundler=#{bundler}" if bundler
-        report_policy(io, "key_exchange_policy", Config::POLICY_ENV => "pq_required")
-        report_policy(io, "certificate_signature_policy", Config::CERT_SIGNATURE_POLICY_ENV => "pq_observe")
+        report_policy(io, "key_exchange_policy", key_exchange_error)
+        report_policy(io, "certificate_signature_policy",
+          runtime_error(Config::CERT_SIGNATURE_POLICY_ENV => "pq_observe"))
 
         true
       rescue LoadError => e
@@ -47,9 +46,9 @@ module Gem
       end
 
       def gem_net_http
-        return defined?(::Net::HTTP) ? "shared" : "unavailable" unless defined?(Gem::Net::HTTP)
+        return "vendored" if Gem::PqTlsPolicy.send(:vendored_net_http)
 
-        defined?(::Net::HTTP) && Gem::Net::HTTP == ::Net::HTTP ? "shared" : "vendored"
+        defined?(Gem::Net::HTTP) || defined?(::Net::HTTP) ? "shared" : "unavailable"
       end
 
       # Reads the default gem's specification without loading Bundler.
@@ -60,12 +59,17 @@ module Gem
         nil
       end
 
-      def report_policy(io, name, env)
+      # Why the policy configured by env cannot be enabled, or nil.
+      def runtime_error(env)
         Gem::PqTlsPolicy.validate_runtime!(Config.new(env))
-        io.puts "#{name}=available"
+        nil
       rescue UnsupportedRuntime => e
-        io.puts "#{name}=unavailable"
-        io.puts "#{name}_reason=#{e.message}"
+        e.message
+      end
+
+      def report_policy(io, name, error)
+        io.puts "#{name}=#{error ? 'unavailable' : 'available'}"
+        io.puts "#{name}_reason=#{error}" if error
       end
     end
   end
