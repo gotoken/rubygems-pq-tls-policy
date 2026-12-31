@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# Runs script/probe-tls-observability in several Ruby images against
+# `openssl s_server`, and prints the server's view of each handshake.
+#
+#   PROBE_IMAGES    space separated client images
+#   PROBE_PROFILES  space separated: pq classic mldsa
+#   PROBE_PORT      first port; one port per profile
+#   PROBE_SERVER_IMAGE  image providing OpenSSL 3.5+ `openssl`
+#   PROBE_OUT       directory for certificates and logs
+#   PROBE_GROUPS, PROBE_JAVA_OPTS  passed to the client
+#   DOCKER          docker command
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+DOCKER="${DOCKER:-docker}"
+SERVER_IMAGE="${PROBE_SERVER_IMAGE:-ruby:4.1.0-trixie}"
+IMAGES="${PROBE_IMAGES:-ruby:4.1.0-trixie ruby:4.1.0-bookworm ruby:4.0.10-trixie jruby:10.1.3.1-jdk25 jruby:10.1.3.1-jdk21 ghcr.io/truffleruby/truffleruby:latest}"
+PROFILES="${PROBE_PROFILES:-pq classic mldsa}"
+PORT="${PROBE_PORT:-9120}"
+OUT="${PROBE_OUT:-$(mktemp -d)}"
+mkdir -p "$OUT"
+OUT="$(cd "$OUT" && pwd)"
+SERVER_NAME="probe-s-server-$$"
+
+trap '"$DOCKER" rm -f "$SERVER_NAME" >/dev/null 2>&1 || true' EXIT
+
+# classic: ECDSA P-256 CA and leaf. mldsa: ML-DSA-65 CA and leaf.
+"$DOCKER" run --rm --network host -v "$OUT:/out" -w /out "$SERVER_IMAGE" bash -c '
+  set -e
+  make_chain() {
+    name=$1; shift
+    openssl req -x509 "$@" -nodes -days 2 -subj "/CN=probe $name CA" \
+      -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign \
+      -keyout "$name-ca.key" -out "$name-ca.pem" 2>/dev/null
+    openssl req "$@" -nodes -subj /CN=localhost -keyout "$name.key" -out "$name.csr" 2>/dev/null
+    printf "subjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n" > "$name.ext"
+    openssl x509 -req -in "$name.csr" -CA "$name-ca.pem" -CAkey "$name-ca.key" -CAcreateserial \
+      -days 2 -extfile "$name.ext" -out "$name.pem" 2>/dev/null
+  }
+  make_chain classic -newkey ec -pkeyopt ec_paramgen_curve:P-256
+  make_chain mldsa -newkey ML-DSA-65
+  chmod a+r ./*
+  openssl version'
+
+server_view() {
+  awk '
+    /^Received TLS Record/ { dir = "client" }
+    /^Sent TLS Record/ { dir = "server" }
+    /ClientHello, Length/ { hello = "client_hello" }
+    /ServerHello, Length/ { hello = "server_hello" }
+    /extension_type=/ { ext = $0 }
+    ext ~ /supported_groups/ && dir == "client" && !/extension_type=/ && /\([0-9]+\)$/ { offered = offered (offered ? "," : "") $1 }
+    ext ~ /signature_algorithms\(13\)/ && dir == "client" && /mldsa/ { mldsa = mldsa (mldsa ? "," : "") $1 }
+    ext ~ /key_share/ && dir == "server" && /NamedGroup:/ { selected = $2 }
+    /CertificateVerify, Length/ && dir == "server" { verify = 1 }
+    verify && /Signature Algorithm:/ { sigalg = $3; verify = 0 }
+    /Level=.*description=/ { sub(/^ +/, ""); alerts = alerts (alerts ? "; " : "") dir ": " $0 }
+    /:error:/ { errors = errors (errors ? "; " : "") $0 }
+    /verify_data/ && dir == "client" { done = 1 }
+    END {
+      print "server.client_offered_groups=" (offered ? offered : "(none seen)")
+      print "server.client_offered_mldsa=" (mldsa ? mldsa : "(none)")
+      print "server.selected_group=" (selected ? selected : "(none)")
+      print "server.certificate_verify=" (sigalg ? sigalg : "(none sent)")
+      print "server.received_client_finished=" (done ? "yes" : "no")
+      print "server.alerts=" (alerts ? alerts : "(none)")
+      if (errors) print "server.errors=" errors
+    }' "$1"
+}
+
+status=0
+index=0
+for profile in $PROFILES; do
+  case "$profile" in
+    pq) group=X25519MLKEM768; cert=classic ;;
+    classic) group=X25519; cert=classic ;;
+    mldsa) group=X25519MLKEM768; cert=mldsa ;;
+    *) echo "unknown profile: $profile" >&2; exit 1 ;;
+  esac
+  port=$((PORT + index))
+  index=$((index + 1))
+
+  for image in $IMAGES; do
+    echo "== profile=$profile image=$image"
+    log="$OUT/$profile-$(echo "$image" | tr '/:' '__').server.log"
+    "$DOCKER" rm -f "$SERVER_NAME" >/dev/null 2>&1 || true
+    "$DOCKER" run -d --name "$SERVER_NAME" --network host -v "$OUT:/out:ro" -w /out "$SERVER_IMAGE" \
+      openssl s_server -accept "127.0.0.1:$port" -tls1_3 -groups "$group" \
+      -cert "$cert.pem" -key "$cert.key" -brief -trace -naccept 1 >/dev/null
+
+    hex=$(printf '0100007F:%04X 00000000:0000 0A' "$port")
+    for _ in $(seq 50); do
+      grep -q "$hex" /proc/net/tcp && break
+      sleep 0.1
+    done
+
+    "$DOCKER" run --rm --network host -v "$ROOT:/work:ro" -v "$OUT:/out:ro" \
+      -e "PROBE_GROUPS=${PROBE_GROUPS:-}" -e "JAVA_OPTS=${PROBE_JAVA_OPTS:-}" "$image" \
+      ruby /work/script/probe-tls-observability 127.0.0.1 "$port" "/out/$cert-ca.pem" || status=1
+
+    # Give s_server a moment to finish; it exits after one connection.
+    for _ in $(seq 30); do
+      [ "$("$DOCKER" inspect -f '{{.State.Running}}' "$SERVER_NAME")" = false ] && break
+      sleep 0.1
+    done
+    "$DOCKER" logs "$SERVER_NAME" > "$log" 2>&1
+    "$DOCKER" rm -f "$SERVER_NAME" >/dev/null
+    server_view "$log"
+  done
+done
+
+echo "logs: $OUT"
+# Non-zero means at least one client handshake failed; see the output above.
+exit "$status"
