@@ -27,7 +27,20 @@ Each scenario starts with an empty `HOME`, `GEM_HOME` and `BUNDLE_USER_HOME`.
 Standard output has one JSON result per scenario and variant; the table goes to
 standard error. The exit status is nonzero if any of them failed.
 
-## What passes
+## Policy modes (`--policy`)
+
+| mode | client environment | expected |
+|---|---|---|
+| `enforce` (default) | `..._KEY_EXCHANGE_POLICY=pq_required`, trace on | see below |
+| `observe` | key exchange trace only | succeeds, also against classic servers; every handshake reported once |
+| `trace-cert` | certificate signature trace only | as `observe`, with certificate reports |
+| `none` | no policy variables | succeeds and prints nothing from `[rubygems:tls]` |
+
+`cert-required` and `cert-observe` run only under `enforce`; they set the
+certificate policy themselves. Their compliant server has an ML-DSA-44
+certificate, the noncompliant one an EC certificate.
+
+## What passes under `enforce`
 
 - Every successful server handshake has exactly one client report with the same
   host and group, and every report has a handshake.
@@ -40,6 +53,10 @@ standard error. The exit status is nonzero if any of them failed.
 
 A failure can be a real gap in the policy, not a broken scenario.
 
+A trace line with `local_port=N` is matched to the server's accept with that
+peer port, in log order if a port is reused. Lines without it are matched by
+counts; the result's `matching` field says which was used.
+
 ## Files
 
 - `server.rb CONFIG.json`: raw TLS listeners. It logs connection, handshake,
@@ -47,17 +64,16 @@ A failure can be a real gap in the policy, not a broken scenario.
   `bind`, `port`, `groups`, `cert`, `key`, `root`, and the behaviors
   `close_after_response`, `drop_once`, `groups_after`, `redirect`, `require_auth`.
 - `compare.rb SERVER_LOG CLIENT_OUTPUT [--allowed-groups LIST]
-  [--expect-no-requests LISTENER]`
+  [--expect-no-requests LISTENER] [--certificate]`
 - `repo.rb`, `certs.rb`: fixture gems with compact and legacy indexes, and a
   throwaway CA.
 - `scenarios.rb`: scenario definitions.
 
 ## Limits
 
-- The trace line has no port, so reports are matched to handshakes by host and
-  group. Each listener has its own host name, but connections to one host are
-  interchangeable.
+- Without `local_port` in the trace, connections to one host are
+  interchangeable: a missing and a duplicate report cancel out.
 - `require_auth` is implemented in the server and used by no scenario.
-- Certificate signature policy, proxies, mirrors, HTTP sources, git sources and
+- Certificate chain scopes other than `leaf`, proxies, mirrors, HTTP sources, git sources and
   `inline` are not covered.
 - A dropped connection is only tried on the first request of a run.

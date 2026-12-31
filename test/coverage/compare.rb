@@ -7,25 +7,31 @@ require "json"
 require "optparse"
 
 module CoverageCompare
-  TRACE = /\[rubygems:tls\] host=(\S+) version=\S+ cipher=\S+ group=(nil|"[^"]*")/.freeze
+  # Further "key=value" fields may follow on a line; local_port is used.
+  TRACE = /\[rubygems:tls\] host=(\S+) version=\S+ cipher=\S+ group=(nil|"[^"]*")((?: \w+=[^\s\[]+)*)/.freeze
+  CERT_TRACE = /\[rubygems:tls\] host=(\S+) cert_signature_scope=\S+ cert_signature_algorithms=(\[[^\]]*\]) cert_pq=(true|false)((?: \w+=[^\s\[]+)*)/.freeze
 
-  # Every successful server handshake needs exactly one client report with the
-  # same host and group, and the reverse. A listener is named after its host. Requests must not reach a forbidden
-  # listener or a connection whose group is outside allowed_groups.
-  def self.compare(server_log, client_output, forbidden_listeners: [], allowed_groups: [])
+  # Every successful server handshake needs exactly one client report for the
+  # same host and, for kind :group, the same group, and the reverse. A listener
+  # is named after its host. Reports with local_port are matched to the accept
+  # with that peer port, in log order when a port is reused; reports without it
+  # are matched by counts. Requests must not reach a forbidden listener or a
+  # connection whose group is outside allowed_groups.
+  def self.compare(server_log, client_output, kind: :group, forbidden_listeners: [], allowed_groups: [])
     events = server_log.each_line.map { |line| JSON.parse(line) }
+    ports = events.select { |e| e["event"] == "accept" }.to_h { |e| [e["conn"], e["peer_port"]] }
     handshakes = events.select { |e| e["event"] == "handshake" && !e["failure"] }
-    reports = client_output.scrub.scan(TRACE).map do |host, group|
-      { "host" => host, "group" => group == "nil" ? nil : group[1..-2] }
-    end
+    reports = parse(client_output, kind)
+    with_port, without_port = reports.partition { |r| r["local_port"] }
 
-    unmatched = reports.dup
-    unreported = handshakes.reject do |handshake|
-      host = handshake["sni"] || handshake["listener"]
-      index = unmatched.index do |r|
-        r["host"].casecmp?(host) && r["group"] && r["group"].casecmp?(handshake["group"].to_s)
+    unreported = handshakes.dup
+    unmatched = (with_port + without_port).reject do |report|
+      index = unreported.index do |h|
+        report["host"].casecmp?(h["sni"] || h["listener"]) &&
+          (!report["local_port"] || report["local_port"] == ports[h["conn"]]) &&
+          (kind == :cert || report["group"]&.casecmp?(h["group"].to_s))
       end
-      index && unmatched.delete_at(index)
+      index && unreported.delete_at(index)
     end
 
     bad_conns = handshakes.reject { |h| allowed_groups.empty? || allowed_groups.any? { |g| g.casecmp?(h["group"].to_s) } }
@@ -35,24 +41,47 @@ module CoverageCompare
 
     {
       "ok" => unreported.empty? && unmatched.empty? && forbidden.empty?,
+      "matching" => matching(with_port, without_port),
       "handshakes" => handshakes.size,
       "failed_handshakes" => events.count { |e| e["event"] == "handshake" && e["failure"] },
       "reports" => reports.size,
       "requests" => requests.size,
-      "unreported_handshakes" => unreported.map { |h| h.slice("conn", "listener", "sni", "group") },
+      "unreported_handshakes" => unreported.map { |h| h.slice("conn", "listener", "sni", "group").merge("peer_port" => ports[h["conn"]]) },
       "unmatched_reports" => unmatched,
       "forbidden_requests" => forbidden.map { |r| r.slice("conn", "listener", "method", "path") }
     }
   end
 
+  def self.parse(output, kind)
+    output.scrub.scan(kind == :cert ? CERT_TRACE : TRACE).map do |match|
+      report = { "host" => match.first }
+      if kind == :cert
+        report.merge!("algorithms" => match[1], "cert_pq" => match[2] == "true")
+      else
+        report["group"] = match[1] == "nil" ? nil : match[1][1..-2]
+      end
+      port = match.last.to_s[/ local_port=(\d+)/, 1]
+      report["local_port"] = port.to_i if port
+      report
+    end
+  end
+
+  def self.matching(with_port, without_port)
+    return "counts" if with_port.empty?
+
+    without_port.empty? ? "local_port" : "mixed"
+  end
+
   def self.summary(result)
-    lines = ["compare: #{result['ok'] ? 'OK' : 'FAIL'} handshakes=#{result['handshakes']} " \
-      "reports=#{result['reports']} requests=#{result['requests']} failed_handshakes=#{result['failed_handshakes']}"]
+    lines = ["compare: #{result['ok'] ? 'OK' : 'FAIL'} matching=#{result['matching']} " \
+      "handshakes=#{result['handshakes']} reports=#{result['reports']} requests=#{result['requests']} " \
+      "failed_handshakes=#{result['failed_handshakes']}"]
     %w[unreported_handshakes unmatched_reports forbidden_requests].each do |key|
       result[key].each { |item| lines << "  #{key.chomp('s')}: #{item.map { |k, v| "#{k}=#{v}" }.join(' ')}" }
     end
     lines.join("\n")
   end
+  private_class_method :parse, :matching
 end
 
 if $PROGRAM_NAME == __FILE__
@@ -63,6 +92,7 @@ if $PROGRAM_NAME == __FILE__
     o.on("--allowed-groups LIST", "no requests on connections using other groups") do |v|
       options[:allowed_groups] = v.split(/[,:]/)
     end
+    o.on("--certificate", "match certificate signature reports") { options[:kind] = :cert }
   end.parse!
   abort "usage: compare.rb SERVER_LOG CLIENT_OUTPUT [options]" unless ARGV.size == 2
 
