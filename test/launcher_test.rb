@@ -12,6 +12,7 @@ class LauncherTest < Minitest::Test
   POLICY_VARIABLES = Gem::PqTlsPolicy::Config.constants.grep(/_ENV\z/)
     .map { |name| Gem::PqTlsPolicy::Config.const_get(name) }.freeze
   CERT_REQUIRED = { "RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_POLICY" => "pq_required" }.freeze
+  CERT_OBSERVE = { "RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_POLICY" => "pq_observe" }.freeze
 
   def config(env = {})
     Gem::PqTlsPolicy::Config.new(env)
@@ -108,7 +109,50 @@ class LauncherTest < Minitest::Test
 
     assert_empty check_bundler("2.5.0", CERT_REQUIRED)
     assert_empty check_bundler("4.1.4", CERT_REQUIRED)
-    assert_includes check_bundler("4.2.0.dev", CERT_REQUIRED), "newer than the versions tested"
+    assert_includes check_bundler("4.2.0.dev", CERT_OBSERVE), "newer than the versions tested"
+  end
+
+  def test_newer_bundler_is_refused_under_a_required_policy
+    error = assert_raises(Gem::PqTlsPolicy::UnsupportedRuntime) { check_bundler("4.1.5", CERT_REQUIRED) }
+    assert_includes error.message, "Bundler 4.1.5 is newer than the versions tested with this policy (2.5.0 to 4.1.4)"
+  end
+
+  def test_newer_bundler_selected_on_the_load_path_stops_before_its_command_line
+    skip "this RubyGems has no Gem::Net::HTTP" unless guards_available?
+
+    with_fake_bundler("99.1.0") do |dir|
+      out, err, status = run_ruby(CERT_REQUIRED.merge("RUBYLIB" => dir), Launcher::ENTRY, "--version")
+
+      assert_equal 1, status.exitstatus
+      assert_equal "fake_bundler_loaded\n", out
+      assert_includes err, "Bundler was not started"
+      assert_includes err, "Bundler 99.1.0 is newer than the versions tested"
+    end
+  end
+
+  # The stand-in has no command line, so RubyGems' own Bundler runs after the check.
+  def test_newer_bundler_runs_when_its_exact_version_is_allowed
+    skip "this RubyGems has no Gem::Net::HTTP" unless guards_available?
+
+    with_fake_bundler("99.1.0") do |dir|
+      env = CERT_REQUIRED.merge("RUBYLIB" => dir, "RUBYGEMS_GEM_SERVER_TLS_ALLOW_UNTESTED_BUNDLER" => "99.1.0")
+      _out, err, = run_ruby(env, Launcher::ENTRY, "--version")
+
+      refute_includes err, "Bundler was not started"
+      assert_equal 1, err.scan("This is unsupported").size
+    end
+  end
+
+  def test_override_for_another_version_does_not_apply
+    skip "this RubyGems has no Gem::Net::HTTP" unless guards_available?
+
+    with_fake_bundler("99.1.0") do |dir|
+      env = CERT_REQUIRED.merge("RUBYLIB" => dir, "RUBYGEMS_GEM_SERVER_TLS_ALLOW_UNTESTED_BUNDLER" => "99.1")
+      _out, err, status = run_ruby(env, Launcher::ENTRY, "--version")
+
+      assert_equal 1, status.exitstatus
+      assert_includes err, "Bundler was not started"
+    end
   end
 
   # A stand-in Bundler that is first on the load path, as with RUBYLIB.
@@ -152,8 +196,26 @@ class LauncherTest < Minitest::Test
     end
   end
 
-  def test_plain_http_is_reported_once_per_host_and_allowed
+  def test_plain_http_is_refused_before_connecting_and_fails_the_command
     out, err, status = run_prepared(CERT_REQUIRED, <<~RUBY)
+      require "socket"
+      server = TCPServer.new("127.0.0.1", 0)
+      begin
+        Gem::Net::HTTP.new("127.0.0.1", server.addr[1]).start
+      rescue Gem::PqTlsPolicy::Violation => e
+        puts e.message
+      end
+      puts "accepted=\#{!server.wait_readable(0.2).nil?}"
+    RUBY
+
+    assert_equal 1, status.exitstatus
+    assert_includes out, 'host="127.0.0.1" would be contacted without TLS'
+    assert_includes out, "accepted=false"
+    assert_includes err, "TLS policy failure"
+  end
+
+  def test_plain_http_is_reported_once_per_host_and_allowed_when_observing
+    out, err, status = run_prepared(CERT_OBSERVE, <<~RUBY)
       require "socket"
       server = TCPServer.new("127.0.0.1", 0)
       2.times { Gem::Net::HTTP.new("127.0.0.1", server.addr[1]).start.finish }
@@ -214,7 +276,7 @@ class LauncherTest < Minitest::Test
   def test_unforeseen_error_in_the_check_is_a_failure_when_required
     out, err, status = run_prepared(CERT_REQUIRED, <<~RUBY)
       module Boom
-        def check_certificate_signature_policy!(*)
+        def certificate_signature_failure(*)
           raise IOError, "boom"
         end
       end

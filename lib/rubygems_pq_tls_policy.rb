@@ -4,11 +4,15 @@ require_relative "rubygems_pq_tls_policy/version"
 require_relative "rubygems_pq_tls_policy/error"
 require_relative "rubygems_pq_tls_policy/config"
 require_relative "rubygems_pq_tls_policy/certificate_signature"
+require_relative "rubygems_pq_tls_policy/authentication"
+require_relative "rubygems_pq_tls_policy/bundler_support"
 require_relative "rubygems_pq_tls_policy/patch"
 require_relative "rubygems_pq_tls_policy/diagnostic"
 
 module Gem
   module PqTlsPolicy
+    ONCE_MUTEX = Mutex.new
+
     class << self
       def install_if_enabled
         config = self.config
@@ -46,7 +50,9 @@ module Gem
           # their connections without touching ::Net::HTTP.
           http.prepend(PerConnectionCheck)
         else
-          Gem::Request::HTTPSPool.prepend(RequestHTTPSPoolPatch)
+          # HTTPSPool inherits from HTTPPool and calls it, so this one
+          # wrapper sees plain HTTP and HTTPS connections, each once.
+          Gem::Request::HTTPPool.prepend(RequestHTTPPoolPatch)
         end
         @installed = true
         true
@@ -81,6 +87,27 @@ module Gem
         http
       end
 
+      # Runs before a connection is opened. Nothing is sent when this raises.
+      def before_connect!(http)
+        config = self.config
+        return true unless config.enabled?
+
+        config.validate!
+        check_loaded_bundler!(config)
+        check_plain_http!(http, config) if http.respond_to?(:use_ssl?) && !http.use_ssl?
+        true
+      end
+
+      # Bundler newer than tested: refused under a required policy unless the
+      # exact version is allowed, reported once otherwise. An older Bundler
+      # cannot be seen from the hook; see warn_uncovered_bundler_requests.
+      def check_untested_bundler!(version, config)
+        warning = BundlerSupport.untested_warning!(version, config.required?)
+        say "[rubygems:tls] warning: #{warning}" if warning && once(:bundler, version.to_s)
+      end
+
+      # Runs after the handshake and before any request. Every check runs and
+      # prints its trace; one Violation then names all that failed.
       def check_net_http_connection!(http)
         config = self.config
         return true unless config.enabled?
@@ -88,15 +115,23 @@ module Gem
         config.validate!
 
         hostname = http.respond_to?(:address) ? http.address : "unknown"
+        socket = net_http_ssl_socket(http)
+        authentication = Authentication.state(http, socket)
 
-        checking(hostname, config.pq_required?) do
-          check_key_exchange_policy!(net_http_ssl_socket(http), hostname, config)
-        end
-        checking(hostname, config.cert_signature_pq_required?) do
-          check_certificate_signature_policy!(net_http_ssl_socket(http), hostname, config)
-        end
+        failures = [
+          (authentication_failure(hostname, authentication) if config.required?),
+          checking(hostname, config.pq_required?) do
+            key_exchange_failure(socket, hostname, config, authentication)
+          end,
+          checking(hostname, config.cert_signature_pq_required?) do
+            certificate_signature_failure(socket, hostname, config, authentication)
+          end
+        ].compact
+        return true if failures.empty?
+        raise Violation, failures.first if failures.size == 1
 
-        true
+        raise Violation, "RubyGems gem-server TLS policy violation: host=#{hostname.inspect} failed " \
+          "#{failures.size} checks: #{failures.each_with_index.map { |failure, i| "(#{i + 1}) #{failure}" }.join(' ')}"
       end
 
       def validate_runtime!(config = self.config)
@@ -174,20 +209,33 @@ module Gem
 
       private
 
-      # A failure to observe rejects the connection only where the policy is
-      # required. NotImplementedError is not a StandardError.
+      # Returns the failure message of a check, or nil. A failure to observe
+      # is a failure only where that policy is required; otherwise it is
+      # reported and the other check still runs. NotImplementedError is not a
+      # StandardError.
       def checking(hostname, required)
         yield
       rescue Error
         raise
       rescue StandardError, NotImplementedError => e
         message = "host=#{hostname.inspect} could not be checked: #{e.message} (#{e.class})"
-        raise Violation, "RubyGems gem-server TLS policy violation: #{message}" if required
+        return "RubyGems gem-server TLS policy violation: #{message}" if required
 
         say "[rubygems:tls] warning: #{message}"
+        nil
       end
 
-      def check_key_exchange_policy!(socket, hostname, config)
+      # A PQ group or certificate of a peer that was not identified meets no
+      # requirement, so a required policy needs an authenticated connection.
+      def authentication_failure(hostname, authentication)
+        return if authentication.authenticated?
+
+        "RubyGems gem-server TLS authentication policy violation: " \
+          "host=#{hostname.inspect} authenticated=#{authentication.value}: #{authentication.reason}; " \
+          "a required policy needs certificate and hostname verification"
+      end
+
+      def key_exchange_failure(socket, hostname, config, authentication)
         return unless config.pq_required? || config.trace?
 
         observable = socket.respond_to?(:group)
@@ -196,15 +244,40 @@ module Gem
         if config.trace?
           # "unobservable": this runtime has no API. nil: the API reported none.
           say "[rubygems:tls] host=#{hostname} version=#{safe_ssl_version(socket)} " \
-            "cipher=#{safe_cipher_name(socket)} group=#{observable ? group.inspect : 'unobservable'}#{local_port_field(socket)}"
+            "cipher=#{safe_cipher_name(socket)} group=#{observable ? group.inspect : 'unobservable'} " \
+            "authenticated=#{authentication.value}#{local_port_field(socket)}"
         end
 
         return unless config.pq_required? && !allowed_group?(group, config.allowed_groups)
 
-        raise Gem::PqTlsPolicy::Violation,
-          "RubyGems gem-server TLS key exchange policy violation: " \
+        "RubyGems gem-server TLS key exchange policy violation: " \
           "host=#{hostname.inspect} used group=#{group.inspect}; " \
           "allowed=#{config.allowed_groups.join(',')}"
+      end
+
+      def check_loaded_bundler!(config)
+        check_untested_bundler!(::Bundler::VERSION, config) if defined?(::Bundler::VERSION)
+      end
+
+      # Plain HTTP has no handshake to check. Only the host is printed.
+      def check_plain_http!(http, config)
+        host = http.address.to_s
+        if config.required?
+          raise Violation, "RubyGems gem-server TLS policy violation: " \
+            "host=#{host.inspect} would be contacted without TLS (http); a required policy needs https"
+        end
+
+        return unless once(:plain_http, host)
+
+        say "[rubygems:tls] warning: the connection to host=#{host} is not TLS; the TLS policy does not apply to it."
+      end
+
+      # True the first time KEY is seen for KIND in this process.
+      def once(kind, key)
+        ONCE_MUTEX.synchronize do
+          seen = (@once ||= {})[kind] ||= []
+          !seen.include?(key) && !!seen.push(key)
+        end
       end
 
       # OpenSSL reports its own spelling ("x25519" but "X25519MLKEM768").
@@ -227,7 +300,7 @@ module Gem
         Gem::Net::HTTP
       end
 
-      # Bundler 2.5.0 is the first version that uses Gem::Net::HTTP.
+      # An older Bundler fetches metadata with a client that is never patched.
       def warn_uncovered_bundler_requests
         return unless defined?(Bundler::VERSION)
 
@@ -235,7 +308,7 @@ module Gem
         return unless config.pq_required? || config.cert_signature_pq_required? ||
           config.trace? || config.cert_signature_trace?
 
-        if !vendored_net_http || Gem::Version.new(Bundler::VERSION) < Gem::Version.new("2.5.0")
+        if !vendored_net_http || BundlerSupport.status(Bundler::VERSION) == :too_old
           say "[rubygems:tls] warning: Bundler metadata requests are not covered by " \
             "this policy with this RubyGems/Bundler version."
         elsif !Bundler.autoload?(:Fetcher) && Bundler.const_defined?(:Fetcher, false)
@@ -245,26 +318,28 @@ module Gem
         end
       end
 
-      def check_certificate_signature_policy!(socket, hostname, config)
-        return true unless config.cert_signature_enabled? || config.cert_signature_trace?
+      def certificate_signature_failure(socket, hostname, config, authentication)
+        return unless config.cert_signature_enabled? || config.cert_signature_trace?
 
-        chain = peer_cert_chain(socket)
-        verdict = Gem::PqTlsPolicy::CertificateSignature.evaluate(chain, config)
+        leaf = config.cert_signature_scope == "leaf"
+        # The chain scopes see what the peer sent, which is not the chain
+        # that was verified. See the README on certificate signature scope.
+        certificates = leaf ? [peer_cert(socket)].compact : peer_cert_chain(socket)
+        verdict = Gem::PqTlsPolicy::CertificateSignature.evaluate(certificates, config)
 
         if config.cert_signature_trace?
           say "[rubygems:tls] host=#{hostname} cert_signature_scope=#{verdict.scope} " \
-            "cert_signature_algorithms=#{verdict.algorithms.inspect} cert_pq=#{verdict.compliant?}#{local_port_field(socket)}"
+            "cert_signature_algorithms=#{verdict.algorithms.inspect} cert_pq=#{verdict.compliant?} " \
+            "cert_signature_source=#{leaf ? 'peer_cert' : 'peer_sent'} " \
+            "authenticated=#{authentication.value}#{local_port_field(socket)}"
         end
 
-        if config.cert_signature_pq_required? && !verdict.compliant?
-          raise Gem::PqTlsPolicy::Violation,
-            "RubyGems gem-server TLS certificate signature policy violation: " \
-            "host=#{hostname.inspect} scope=#{config.cert_signature_scope} " \
-            "observed=#{verdict.algorithms.join(',')}; " \
-            "allowed=#{config.allowed_cert_signature_algorithms.join(',')}"
-        end
+        return unless config.cert_signature_pq_required? && !verdict.compliant?
 
-        true
+        "RubyGems gem-server TLS certificate signature policy violation: " \
+          "host=#{hostname.inspect} scope=#{config.cert_signature_scope} " \
+          "observed=#{verdict.algorithms.join(',')}; " \
+          "allowed=#{config.allowed_cert_signature_algorithms.join(',')}"
       end
 
       def net_http_ssl_socket(http)
@@ -282,14 +357,17 @@ module Gem
         ""
       end
 
+      def peer_cert(socket)
+        socket.respond_to?(:peer_cert) ? socket.peer_cert : nil
+      end
+
+      # The certificates the peer sent, in its order. A resumed session has
+      # none, only the peer certificate.
       def peer_cert_chain(socket)
-        chain = socket&.respond_to?(:peer_cert_chain) ? socket.peer_cert_chain : nil
+        chain = socket.respond_to?(:peer_cert_chain) ? socket.peer_cert_chain : nil
         return chain unless Array(chain).empty?
 
-        cert = socket&.respond_to?(:peer_cert) ? socket.peer_cert : nil
-        cert ? [cert] : []
-      rescue StandardError
-        []
+        [peer_cert(socket)].compact
       end
 
       def safe_ssl_version(socket)

@@ -10,11 +10,6 @@ module Gem
     module Launcher
       ENTRY = File.expand_path("launcher/bundle", __dir__)
       PREFIX = "[rubygems:tls]"
-      # Bundler 2.5.0 is the first version whose metadata requests use
-      # Gem::Net::HTTP, which is where the policy is checked.
-      MIN_BUNDLER = Gem::Version.new("2.5.0")
-      # First Bundler release line that has not been tested with this policy.
-      UNTESTED_BUNDLER = Gem::Version.new("4.2")
       # `bundle exec` hands the process to the application. See runtime_checked!
       EXEC_COMMANDS = %w[exec e ex exe].freeze
 
@@ -26,9 +21,15 @@ module Gem
         end
       end
 
-      # Outermost wrapper of Gem::Net::HTTP#connect. After the first policy
-      # failure every further connection is refused before it is opened.
+      # Outermost wrapper of Gem::Net::HTTP. After the first policy failure
+      # every further connection is refused before it is opened, and so is
+      # every further request on a connection that was already open.
       module ConnectionGuard
+        def request(*)
+          Launcher.refuse_after_failure!("request")
+          super
+        end
+
         def connect
           Launcher.before_connect!(self)
           super
@@ -99,28 +100,20 @@ module Gem
         end
 
         def enforced?(config)
-          config.pq_required? || config.cert_signature_pq_required?
+          config.required?
         end
 
         def before_connect!(http)
-          if failure
-            @refused += 1
-            raise Gem::PqTlsPolicy::Violation,
-              "connection refused because the TLS policy already failed in this process: #{failure.message}"
-          end
+          refuse_after_failure!("connection")
           runtime_checked!
-          plain_http(http) unless http.use_ssl?
         end
 
-        # A plain HTTP connection has nothing the policy can check. It is
-        # reported once per host and allowed; raise a Violation here instead
-        # to refuse it. Only the host is printed.
-        def plain_http(http)
-          host = http.address.to_s
-          first = @plain_http_mutex.synchronize { !@plain_http_hosts.include?(host) && @plain_http_hosts.push(host) }
-          return unless first
+        def refuse_after_failure!(what)
+          return unless failure
 
-          Gem::PqTlsPolicy.say "#{PREFIX} warning: the connection to host=#{host} is not TLS; the TLS policy does not apply to it."
+          @refused[what] += 1
+          raise Gem::PqTlsPolicy::Violation,
+            "#{what} refused because the TLS policy already failed in this process: #{failure.message}"
         end
 
         def record_failure(error)
@@ -147,7 +140,7 @@ module Gem
           return unless failure && !@reported
 
           @reported = true
-          refused = @refused.zero? ? "" : " #{@refused} later connection attempt(s) were refused."
+          refused = @refused.map { |what, count| " #{count} later #{what} attempt(s) were refused." }.join
           Gem::PqTlsPolicy.say "#{PREFIX} TLS policy failure: #{failure.message} (#{failure.class}).#{refused}"
         end
 
@@ -172,9 +165,7 @@ module Gem
 
           config.validate!
           @config = config
-          @refused = 0
-          @plain_http_hosts = []
-          @plain_http_mutex = Mutex.new
+          @refused = Hash.new(0)
           Gem::PqTlsPolicy.singleton_class.prepend(PinnedConfig, CheckGuard)
           at_exit { finish }
 
@@ -217,16 +208,16 @@ module Gem
 
         def check_bundler(version, config)
           @checked_bundler = version
-          if version < MIN_BUNDLER || !Gem::PqTlsPolicy.send(:vendored_net_http)
+          if BundlerSupport.status(version) == :too_old || !Gem::PqTlsPolicy.send(:vendored_net_http)
             message = "Bundler #{version} fetches gem metadata outside this policy " \
-              "(Bundler #{MIN_BUNDLER} or newer on RubyGems 3.5 or newer is needed)"
+              "(Bundler #{BundlerSupport::MIN_VERSION} or newer on RubyGems 3.5 or newer is needed)"
             if enforced?(config)
               raise UnsupportedRuntime, "#{message}; refusing to run Bundler #{version} under a required policy"
             end
 
             Gem::PqTlsPolicy.say "#{PREFIX} warning: #{message}; its metadata connections are not reported."
-          elsif version.release >= UNTESTED_BUNDLER
-            Gem::PqTlsPolicy.say "#{PREFIX} warning: Bundler #{version} is newer than the versions tested with this policy."
+          else
+            Gem::PqTlsPolicy.check_untested_bundler!(version, config)
           end
         end
 

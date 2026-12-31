@@ -27,7 +27,22 @@ class PolicyTest < Minitest::Test
     end
   end
 
+  FakeContext = Struct.new(:verify_mode, :verify_hostname, :verify_callback)
+
+  # What a connection with certificate and hostname verification reports.
+  module Verified
+    def context
+      @context ||= FakeContext.new(1, true, nil)
+    end
+
+    def verify_result
+      0
+    end
+  end
+
   class FakeSocket
+    include Verified
+
     def initialize(group, peer_cert_chain: nil)
       @group = group
       @peer_cert_chain = peer_cert_chain
@@ -191,18 +206,6 @@ class PolicyTest < Minitest::Test
     end
   end
 
-  def test_plain_http_connection_is_not_checked
-    with_env("RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY" => "pq_required") do
-      http = Gem::PqTlsPolicy.extend_net_http_connection!(FakeHTTP.new(FakeSocket.new(nil)))
-      def http.use_ssl?
-        false
-      end
-
-      assert_equal true, http.send(:connect)
-      refute http.last_socket.closed
-    end
-  end
-
   def test_prepended_then_extended_connection_is_checked_once
     base = Class.new(FakeHTTP)
     base.prepend(Gem::PqTlsPolicy::PerConnectionCheck)
@@ -302,6 +305,8 @@ class PolicyTest < Minitest::Test
   ENV_PREFIX = "RUBYGEMS_GEM_SERVER_TLS_"
 
   class NoGroupSocket
+    include Verified
+
     def ssl_version
       "TLSv1.3"
     end
@@ -312,6 +317,10 @@ class PolicyTest < Minitest::Test
 
     def peer_cert_chain
       [FakeCert.new("sha256WithRSAEncryption")]
+    end
+
+    def peer_cert
+      peer_cert_chain.first
     end
   end
 

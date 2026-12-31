@@ -31,7 +31,7 @@ class InstallTest < Minitest::Test
     end
 
     def pool_patched?
-      Gem::Request::HTTPSPool.ancestors.include?(Gem::PqTlsPolicy::RequestHTTPSPoolPatch)
+      Gem::Request::HTTPPool.ancestors.include?(Gem::PqTlsPolicy::RequestHTTPPoolPatch)
     end
 
     # Accepts one connection on a local port, over TLS with a freshly made RSA
@@ -117,8 +117,8 @@ class InstallTest < Minitest::Test
     assert_includes out, "certificate signature policy violation"
   end
 
-  def test_vendored_hook_ignores_plain_http
-    out = run_ruby(CERT_REQUIRED, <<~RUBY)
+  def test_vendored_hook_lets_plain_http_through_when_observing
+    out = run_ruby(CERT_OBSERVE, <<~RUBY)
       abort "SKIP" unless vendored?
       Gem::PqTlsPolicy.install!
       port, cert, thread = serve(false)

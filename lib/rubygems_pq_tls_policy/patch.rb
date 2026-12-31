@@ -10,8 +10,10 @@ module Gem
 
         begin
           @pq_tls_policy_connecting = true
+          # Plain HTTP connections come through here too and are judged
+          # before they are opened.
+          Gem::PqTlsPolicy.before_connect!(self)
           result = super
-          # A prepend on Gem::Net::HTTP also sees plain HTTP connections.
           Gem::PqTlsPolicy.check_net_http_connection!(self) if !respond_to?(:use_ssl?) || use_ssl?
           result
         rescue Gem::PqTlsPolicy::Error
@@ -36,13 +38,15 @@ module Gem
       private :close_pq_tls_policy_socket
     end
 
-    module RequestHTTPSPoolPatch
+    # For RubyGems whose Gem::Net::HTTP is ::Net::HTTP, which is never
+    # patched: each connection object of the RubyGems pools is extended.
+    # Gem::Request::HTTPSPool#setup_connection configures TLS and calls super.
+    module RequestHTTPPoolPatch
       private
 
       def setup_connection(connection)
-        connection = Gem::Request.configure_connection_for_https(connection, @cert_files)
         Gem::PqTlsPolicy.extend_net_http_connection!(connection)
-        Gem::Request::HTTPPool.instance_method(:setup_connection).bind_call(self, connection)
+        super
       end
     end
   end
