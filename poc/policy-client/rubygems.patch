@@ -105,6 +105,33 @@ index d53a7ea..5180ec2 100644
          super
  
          @pool_size = Bundler.settings.installation_parallelization
+diff --git a/lib/bundler/friendly_errors.rb b/lib/bundler/friendly_errors.rb
+index 5e8eaee..b6231ee 100644
+--- a/lib/bundler/friendly_errors.rb
++++ b/lib/bundler/friendly_errors.rb
+@@ -42,6 +42,9 @@ def log_error(error)
+       when Gem::InvalidSpecificationException
+         Bundler.ui.error error.message, wrap: true
+       when SystemExit
++      when ::SecurityError
++        # e.g. a connection refused by a TLS policy: final, and not a bug to report
++        Bundler.ui.error error.message, wrap: true
+       when *[defined?(Java::JavaLang::OutOfMemoryError) && Java::JavaLang::OutOfMemoryError].compact
+         Bundler.ui.error "\nYour JVM has run out of memory, and Bundler cannot continue. " \
+           "You can decrease the amount of memory Bundler needs by removing gems from your Gemfile, " \
+diff --git a/lib/rubygems/command_manager.rb b/lib/rubygems/command_manager.rb
+index 7d0d42b..1e4abe1 100644
+--- a/lib/rubygems/command_manager.rb
++++ b/lib/rubygems/command_manager.rb
+@@ -149,7 +149,7 @@ def command_names
+ 
+   def run(args, build_args = nil)
+     process_args(args, build_args)
+-  rescue StandardError, Gem::Timeout::Error => ex
++  rescue StandardError, Gem::Timeout::Error, SecurityError => ex
+     msg = ex.detailed_message(highlight: false).sub(/\A(.*?)(?: \(.+?\))/) { $1 }
+     alert_error clean_text("While executing gem ... (#{ex.class})\n    #{msg}")
+     ui.backtrace ex
 diff --git a/lib/rubygems/remote_fetcher.rb b/lib/rubygems/remote_fetcher.rb
 index 990070a..8dc1132 100644
 --- a/lib/rubygems/remote_fetcher.rb
@@ -213,10 +240,10 @@ index cb1d4b5..27e8377 100644
  end
 diff --git a/lib/rubygems/tls_policy.rb b/lib/rubygems/tls_policy.rb
 new file mode 100644
-index 0000000..f4b3783
+index 0000000..57db09f
 --- /dev/null
 +++ b/lib/rubygems/tls_policy.rb
-@@ -0,0 +1,312 @@
+@@ -0,0 +1,390 @@
 +# frozen_string_literal: true
 +
 +##
@@ -233,11 +260,11 @@ index 0000000..f4b3783
 +  VERSION = 1
 +
 +  ACTIONS = %w[reject report].freeze
-+  SCOPES = %w[leaf chain_any chain_all].freeze
 +  RULES = {
 +    "key_exchange" => { "allowed_groups" => :strings, "on_mismatch" => ACTIONS, "on_unavailable" => ACTIONS },
-+    "certificate_signature" => { "allowed_algorithms" => :strings, "scope" => SCOPES,
-+                                 "on_mismatch" => ACTIONS, "on_unavailable" => ACTIONS },
++    # The algorithm with which the issuer signed the leaf certificate. Not
++    # the peer's key type and not the signature made in the handshake.
++    "certificate_signature" => { "allowed_algorithms" => :strings, "on_mismatch" => ACTIONS, "on_unavailable" => ACTIONS },
 +  }.freeze
 +
 +  ##
@@ -246,11 +273,12 @@ index 0000000..f4b3783
 +  class InvalidError < ArgumentError; end
 +
 +  ##
-+  # Raised by a connection whose policy rejected the handshake. It is not a
-+  # Gem::RemoteFetcher::FetchError or an OpenSSL error, so callers do not fall
-+  # back to another endpoint. Bundler::Retry still retries it.
++  # Raised by a connection whose policy rejected the handshake. A violation
++  # is final: this is not a StandardError, so the retry, fallback and "carry
++  # on" handlers of RubyGems and Bundler, which rescue StandardError or
++  # narrower classes, let it pass.
 +
-+  class ViolationError < Gem::Exception
++  class ViolationError < SecurityError
 +    attr_reader :result
 +
 +    def initialize(result)
@@ -317,6 +345,14 @@ index 0000000..f4b3783
 +
 +    private
 +
++    # Gem::Net::HTTP#connect closes its socket for a StandardError only.
++    def connect
++      super
++    rescue ViolationError
++      @socket.close if @socket && !@socket.closed?
++      raise
++    end
++
 +    # Gem::Net::HTTP#connect calls this once the socket is ready and closes
 +    # the socket if it raises.
 +    def on_connect
@@ -362,58 +398,105 @@ index 0000000..f4b3783
 +  end
 +
 +  ##
-+  # Observes +socket+ (an OpenSSL::SSL::SSLSocket whose handshake and
-+  # identity checks have succeeded) and returns the frozen result Hash.
-+  # It does not raise: a failed observation becomes an "error" check.
++  # Observes +socket+ (an OpenSSL::SSL::SSLSocket after its handshake) and
++  # returns the frozen result Hash. It does not raise: a failed observation
++  # becomes an "error" check.
 +
 +  def check(socket, host:, port:)
-+    evaluate(self.class.observe(socket), self.class.describe(socket, host, port))
++    evaluate(self.class.observe(socket, host), "host" => host, "port" => port)
 +  end
 +
 +  ##
-+  # Applies the rules to +observed+, { "group" => String or nil,
-+  # "chain_signature_oids" => Array or nil }, optionally with "errors" and
-+  # "notes" keyed by rule name.
++  # Applies the rules to +observed+: "authenticated", "tls_version",
++  # "resumed", "group" and "leaf_signature_oid", optionally with "errors"
++  # and "notes" keyed by rule name.
 +
 +  def evaluate(observed, connection = {})
-+    checks = RULES.keys.filter_map do |rule|
-+      next unless (config = @data[rule])
++    checks = ["authentication", *RULES.keys].filter_map do |rule|
++      next unless rule == "authentication" || @data[rule]
 +      begin
-+        send(:"check_#{rule}", config, observed)
++        entry = send(:"check_#{rule}", @data[rule], observed)
 +      rescue StandardError => e
-+        check_entry(rule, "error", [], config, "#{e.class}: #{e.message}")
++        entry = check_entry(rule, "error", [], @data[rule], "#{e.class}: #{e.message}")
 +      end
++      entry["observed_in"] = observed_in(rule, observed)
++      entry
 +    end
 +    decision = checks.any? {|check| check["action"] == "reject" } ? "reject" : "allow"
++    connection = connection.merge(observed.slice("tls_version", "cipher", "resumed", "authenticated"))
 +    self.class.send(:deep_freeze, "version" => VERSION, "connection" => connection,
 +                                  "decision" => decision, "checks" => checks)
 +  end
 +
-+  def self.observe(socket)
-+    observed = { "group" => nil, "chain_signature_oids" => nil, "errors" => {}, "notes" => {} }
-+    begin
++  ##
++  # True when an unauthenticated connection must be rejected: asked for, or
++  # implied by a rule that can reject, because a statement about an
++  # unverified peer proves nothing.
++
++  def require_authenticated?
++    @data["require_authenticated"] == true ||
++      RULES.keys.any? {|rule| @data[rule]&.values_at("on_mismatch", "on_unavailable")&.include?("reject") }
++  end
++
++  def self.observe(socket, host = nil)
++    observed = { "group" => nil, "leaf_signature_oid" => nil, "errors" => {}, "notes" => {} }
++    attempt(observed, "authentication") do
++      observed["authenticated"], observed["notes"]["authentication"] = authentication(socket, host)
++    end
++    observed["authenticated"] ||= "unavailable"
++    attempt(observed, "connection") do
++      observed["tls_version"] = socket.ssl_version
++      observed["cipher"] = socket.cipher&.first
++      observed["resumed"] = socket.session_reused? ? true : false
++    end
++    attempt(observed, "key_exchange") do
 +      if socket.respond_to?(:group)
 +        observed["group"] = socket.group
 +      else
 +        observed["notes"]["key_exchange"] = "this TLS library does not report the negotiated group"
 +      end
-+    rescue StandardError => e
-+      observed["errors"]["key_exchange"] = "#{e.class}: #{e.message}"
 +    end
-+    begin
-+      observed["chain_signature_oids"] = socket.peer_cert_chain&.map {|cert| signature_oid(cert) }
-+    rescue StandardError => e
-+      observed["errors"]["certificate_signature"] = "#{e.class}: #{e.message}"
++    attempt(observed, "certificate_signature") do
++      cert = socket.peer_cert
++      observed["leaf_signature_oid"] = signature_oid(cert) if cert
 +    end
 +    observed
 +  end
 +
-+  def self.describe(socket, host, port)
-+    cipher = socket.cipher
-+    { "host" => host, "port" => port, "tls_version" => socket.ssl_version,
-+      "cipher" => cipher && cipher[0], "resumed" => socket.session_reused? ? true : false }
-+  rescue StandardError
-+    { "host" => host, "port" => port, "tls_version" => nil, "cipher" => nil, "resumed" => nil }
++  def self.attempt(observed, rule)
++    yield
++  rescue StandardError, NotImplementedError => e
++    observed["errors"][rule] = "#{e.class}: #{e.message}"
++  end
++  private_class_method :attempt
++
++  ##
++  # Returns "verified" only if chain verification was in force and
++  # succeeded, the certificate names +host+, and the chain the peer sent
++  # verifies again against the trust store of the connection without its
++  # verify callback (a callback can turn a failure into success, and the
++  # TLS library then reports success). Otherwise "unverified" or
++  # "unavailable", with the reason. It never changes the connection.
++
++  def self.authentication(socket, host)
++    context = socket.context
++    if (context.verify_mode.to_i & OpenSSL::SSL::VERIFY_PEER).zero?
++      return "unverified", "certificate verification is disabled"
++    end
++    unless socket.verify_result == OpenSSL::X509::V_OK
++      return "unverified", "certificate verification failed (#{socket.verify_result})"
++    end
++    cert = socket.peer_cert
++    return "unverified", "the peer sent no certificate" unless cert
++    return "unverified", "the certificate does not name #{host}" unless OpenSSL::SSL.verify_certificate_identity(cert, host)
++    store = context.cert_store
++    return "unavailable", "the trust store of the connection is not accessible" unless store
++    again = OpenSSL::X509::StoreContext.new(store, cert, socket.peer_cert_chain)
++    again.purpose = OpenSSL::X509::PURPOSE_SSL_SERVER
++    return "unverified", "the chain does not verify without the verify callback (#{again.error_string})" unless again.verify
++    ["verified", "certificate chain and host name were verified"]
++  rescue NoMethodError, NotImplementedError => e
++    ["unavailable", "#{e.class}: #{e.message}"]
 +  end
 +
 +  # The outer signatureAlgorithm of the certificate, as a dotted OID.
@@ -422,6 +505,26 @@ index 0000000..f4b3783
 +  end
 +
 +  private
++
++  # A resumed session has no certificate exchange, and before TLS 1.3 no key
++  # exchange either: those observations describe the original handshake.
++  def observed_in(rule, observed)
++    return "this_handshake" unless observed["resumed"]
++    rule == "key_exchange" && observed["tls_version"] == "TLSv1.3" ? "this_handshake" : "original_handshake"
++  end
++
++  def check_authentication(_config, observed)
++    rule = "authentication"
++    value = observed["authenticated"] || "unavailable"
++    status = { "verified" => "match", "unverified" => "mismatch" }.fetch(value, "unavailable")
++    status = "error" if observed.dig("errors", rule)
++    action = if status == "match" then "allow"
++    elsif require_authenticated? || status == "error" then "reject"
++    else "report"
++    end
++    reason = observed.dig("errors", rule) || observed.dig("notes", rule) || "the peer is #{value}"
++    { "rule" => rule, "status" => status, "observed" => [value], "action" => action, "reason" => reason }
++  end
 +
 +  def check_key_exchange(config, observed)
 +    rule = "key_exchange"
@@ -445,19 +548,13 @@ index 0000000..f4b3783
 +    if (error = observed.dig("errors", rule))
 +      return check_entry(rule, "error", [], config, error)
 +    end
-+    oids = observed["chain_signature_oids"]
-+    if oids.nil? || oids.empty?
-+      return check_entry(rule, "unavailable", [], config, "the peer certificate chain was not reported")
-+    end
-+    allowed = config["allowed_algorithms"].flat_map {|name| [name, oid_for(name)] }.compact
-+    scope = config["scope"]
-+    selected = scope == "leaf" ? oids.first(1) : oids
-+    ok = scope == "chain_any" ? selected.any? {|oid| allowed.include?(oid) } : selected.all? {|oid| allowed.include?(oid) }
-+    if ok
-+      check_entry(rule, "match", oids, config, "#{scope}: allowed signature algorithm")
++    oid = observed["leaf_signature_oid"]
++    return check_entry(rule, "unavailable", [], config, "the peer certificate was not reported") if oid.nil? || oid.empty?
++    allowed = config["allowed_algorithms"].flat_map {|name| [name, oid_for(name)] }
++    if allowed.include?(oid)
++      check_entry(rule, "match", [oid], config, "the leaf certificate is signed with an allowed algorithm")
 +    else
-+      bad = selected.reject {|oid| allowed.include?(oid) }.uniq
-+      check_entry(rule, "mismatch", oids, config, "#{scope}: #{bad.join(", ")} is not in allowed_algorithms")
++      check_entry(rule, "mismatch", [oid], config, "the leaf certificate is signed with #{oid}, not in allowed_algorithms")
 +    end
 +  end
 +
@@ -485,13 +582,21 @@ index 0000000..f4b3783
 +    def validated(data)
 +      invalid "policy must be a Hash" unless data.instance_of?(Hash)
 +      invalid "unsupported version #{data["version"].inspect}" unless data["version"].equal?(VERSION)
-+      unknown = data.keys - ["version", *RULES.keys]
++      unknown = data.keys - ["version", "require_authenticated", *RULES.keys]
 +      invalid "unknown key #{unknown.first.inspect}" unless unknown.empty?
 +
 +      copy = { "version" => VERSION }
++      if data.key?("require_authenticated")
++        required = data["require_authenticated"]
++        invalid "require_authenticated must be true or false" unless required.equal?(true) || required.equal?(false)
++        copy["require_authenticated"] = required
++      end
 +      RULES.each do |rule, fields|
 +        next unless data.key?(rule)
 +        copy[rule] = validated_rule(rule, data[rule], fields)
++        if required.equal?(false) && copy[rule].values_at("on_mismatch", "on_unavailable").include?("reject")
++          invalid "require_authenticated is false but #{rule} can reject"
++        end
 +      end
 +      deep_freeze(copy)
 +    end

@@ -73,25 +73,19 @@ class TestBundlerPools < Minitest::Test
     assert_equal 2, results.size
   end
 
-  # Bundler::Retry retries every StandardError that is not listed in
-  # Bundler::Fetcher::FAIL_ERRORS, so a violation costs one handshake per
-  # attempt. No attempt reaches the origin and none falls back.
-  def test_metadata_fetch_is_retried_but_never_sends_a_request
+  # A violation is final: Bundler::Retry rescues StandardError, which the
+  # error is not, so there is one handshake and no second attempt.
+  def test_metadata_fetch_is_not_retried
     s = server(groups: CLASSIC_GROUP)
     results = Gem::TLSPolicy::Results.new
     remote = Bundler::Source::Rubygems::Remote.new(Gem::URI(s.url("/")))
     f = Bundler::Fetcher.new(remote, tls_policy: group_policy, tls_results: results)
-    delay = Bundler::Retry.default_base_delay
-    Bundler::Retry.default_base_delay = 0
-    capture_io do
-      assert_raises(Gem::TLSPolicy::ViolationError) { f.specs_with_retry(["rack"], Object.new) }
-    end
+    assert_operator Bundler.settings[:retry], :>, 0
+    assert_raises(Gem::TLSPolicy::ViolationError) { f.specs_with_retry(["rack"], Object.new) }
     sleep 0.1
     assert_empty s.requests
-    assert_equal Bundler.settings[:retry] + 1, s.accepts
-    assert_equal s.accepts, results.size
-  ensure
-    Bundler::Retry.default_base_delay = delay if delay
+    assert_equal 1, s.accepts
+    assert_equal 1, results.size
   end
 
   def test_no_policy_adds_nothing_to_a_connection

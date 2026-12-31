@@ -22,6 +22,10 @@ class TestPolicyFormat < Minitest::Test
       result = Gem::TLSPolicy.new(c["policy"]).evaluate(c["observed"])
       assert_equal c["expected_statuses"], result["checks"].to_h {|check| [check["rule"], check["status"]] }
       assert_equal c["expected_decision"], result["decision"]
+      if c["expected_observed_in"]
+        assert_equal c["expected_observed_in"], result["checks"].to_h {|check| [check["rule"], check["observed_in"]] }
+      end
+      assert_equal c["observed"]["authenticated"], result["connection"]["authenticated"]
       assert_equal 1, result["version"]
       assert_equal result, JSON.parse(JSON.generate(result)), "a result is JSON data"
     end
@@ -65,21 +69,34 @@ class TestPolicyFormat < Minitest::Test
     data = policy_data
     data["key_exchange"]["on_mismatch"] = "report"
     result = Gem::TLSPolicy.new(data).evaluate("group" => nil, "errors" => { "key_exchange" => "boom" })
-    assert_equal "error", result["checks"][0]["status"]
+    assert_equal "error", result["checks"][1]["status"]
     assert_equal "reject", result["decision"]
   end
 
   def test_evaluation_failure_is_an_error_check
     result = Gem::TLSPolicy.new(policy_data).evaluate("group" => 42)
-    assert_equal %w[error reject], result["checks"][0].values_at("status", "action")
+    assert_equal %w[error reject], result["checks"][1].values_at("status", "action")
   end
 
   def test_algorithm_names_are_resolved_to_oids
     policy = Gem::TLSPolicy.new("version" => 1, "certificate_signature" => {
-      "allowed_algorithms" => ["sha256WithRSAEncryption"], "scope" => "chain_all",
-      "on_mismatch" => "reject", "on_unavailable" => "reject"
+      "allowed_algorithms" => ["sha256WithRSAEncryption"], "on_mismatch" => "reject", "on_unavailable" => "reject"
     })
-    assert_equal "allow", policy.evaluate("chain_signature_oids" => ["1.2.840.113549.1.1.11"])["decision"]
+    result = policy.evaluate("authenticated" => "verified", "leaf_signature_oid" => "1.2.840.113549.1.1.11")
+    assert_equal "allow", result["decision"]
+  end
+
+  def test_a_violation_is_not_a_standard_error
+    refute_operator Gem::TLSPolicy::ViolationError, :<, StandardError
+    assert_operator Gem::TLSPolicy::ViolationError, :<, SecurityError
+  end
+
+  def test_a_rule_that_can_reject_implies_authentication
+    assert Gem::TLSPolicy.new(policy_data).require_authenticated?
+    data = policy_data
+    data["key_exchange"]["on_mismatch"] = "report"
+    refute Gem::TLSPolicy.new(data).require_authenticated?
+    assert Gem::TLSPolicy.new(data.merge("require_authenticated" => true)).require_authenticated?
   end
 
   def test_results_list_is_bounded

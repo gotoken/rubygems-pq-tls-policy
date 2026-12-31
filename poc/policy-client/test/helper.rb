@@ -50,9 +50,9 @@ module PoCHelper
     })
   end
 
-  def signature_policy(oid, scope: "leaf", on_mismatch: "reject")
+  def signature_policy(oid, on_mismatch: "reject")
     Gem::TLSPolicy.new("version" => 1, "certificate_signature" => {
-      "allowed_algorithms" => [oid], "scope" => scope, "on_mismatch" => on_mismatch, "on_unavailable" => "reject"
+      "allowed_algorithms" => [oid], "on_mismatch" => on_mismatch, "on_unavailable" => "reject"
     })
   end
 
@@ -60,8 +60,14 @@ module PoCHelper
     Gem::RemoteFetcher.new(proxy, nil, {}, tls_policy: policy, **options)
   end
 
+  # Statuses of the rules, without the authentication check that leads
+  # every result.
   def statuses(result)
-    result["checks"].to_h {|check| [check["rule"], check["status"]] }
+    result["checks"].to_h {|check| [check["rule"], check["status"]] }.except("authentication")
+  end
+
+  def check(result, rule)
+    result["checks"].find {|c| c["rule"] == rule }
   end
 
   def skip_without_pq

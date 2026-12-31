@@ -18,7 +18,9 @@ class TestRemoteFetcherTLS < Minitest::Test
     assert_equal "allow", result["decision"]
     assert_equal({ "key_exchange" => "match" }, statuses(result))
     assert_equal ["localhost", s.port, "TLSv1.3", false], result["connection"].values_at("host", "port", "tls_version", "resumed")
-    assert_equal s.handshakes.first[:group], result["checks"][0]["observed"][0], "client and server agree on the group"
+    assert_equal s.handshakes.first[:group], check(result, "key_exchange")["observed"][0], "client and server agree on the group"
+    assert_equal "verified", result["connection"]["authenticated"]
+    assert_equal %w[match allow this_handshake], check(result, "authentication").values_at("status", "action", "observed_in")
   end
 
   def test_rejected_connection_carries_no_request_and_is_not_retried
@@ -45,8 +47,7 @@ class TestRemoteFetcherTLS < Minitest::Test
     s = server(groups: CLASSIC_GROUP)
     f = fetcher(group_policy(on_mismatch: "report", on_unavailable: "report"))
     assert_equal "ok", f.fetch_path(s.url("/ok"))
-    check = f.tls_results.to_a.first["checks"][0]
-    assert_equal "report", check["action"]
+    assert_equal "report", check(f.tls_results.to_a.first, "key_exchange")["action"]
     assert_equal "allow", f.tls_results.to_a.first["decision"]
   end
 
@@ -54,24 +55,32 @@ class TestRemoteFetcherTLS < Minitest::Test
     s = server
     f = fetcher(signature_policy(ML_DSA_44))
     error = assert_raises(Gem::TLSPolicy::ViolationError) { f.fetch_path(s.url("/ok")) }
-    assert_equal [RSA_SHA256, RSA_SHA256], error.result["checks"][0]["observed"]
+    assert_equal [RSA_SHA256], check(error.result, "certificate_signature")["observed"]
     sleep 0.1
     assert_empty s.requests
 
-    ok = fetcher(signature_policy(RSA_SHA256, scope: "chain_all"))
+    ok = fetcher(signature_policy(RSA_SHA256))
     assert_equal "ok", ok.fetch_path(s.url("/ok"))
     assert_equal({ "certificate_signature" => "match" }, statuses(ok.tls_results.to_a.first))
   end
 
-  def test_ml_dsa_signed_leaf
+  # The rule is about the issuer's signature on the leaf, not about the
+  # leaf's own key and not about the rest of what the peer sent.
+  def test_only_the_issuer_signature_on_the_leaf_counts
     skip_without_pq
-    pki = PoCPKI.chain(intermediate_alg: "ML-DSA-44")
-    Gem.configuration.ssl_ca_cert = File.join(CA_DIR, "mldsa.pem").tap {|path| File.write(path, pki.root.to_pem) }
-    s = PoCTLSServer.new(chain: pki, routes: ROUTES).tap {|x| @servers << x }
-    f = fetcher(signature_policy(ML_DSA_44))
-    assert_equal "ok", f.fetch_path(s.url("/ok"))
-    assert_equal [ML_DSA_44, RSA_SHA256], f.tls_results.to_a.first["checks"][0]["observed"]
-    assert_raises(Gem::TLSPolicy::ViolationError) { fetcher(signature_policy(ML_DSA_44, scope: "chain_all")).fetch_path(s.url("/ok")) }
+    { { intermediate_alg: "ML-DSA-44" } => "allow", { leaf_alg: "ML-DSA-44" } => "reject",
+      { root_alg: "ML-DSA-44" } => "reject" }.each do |algorithms, decision|
+      pki = PoCPKI.chain(**algorithms)
+      Gem.configuration.ssl_ca_cert = File.join(CA_DIR, "mldsa.pem").tap {|path| File.write(path, pki.root.to_pem) }
+      s = PoCTLSServer.new(chain: pki, routes: ROUTES).tap {|x| @servers << x }
+      f = fetcher(signature_policy(ML_DSA_44))
+      begin
+        f.fetch_path(s.url("/ok"))
+      rescue Gem::TLSPolicy::ViolationError
+        nil
+      end
+      assert_equal decision, f.tls_results.to_a.first["decision"], algorithms.inspect
+    end
   end
 
   # Gem::Net::HTTP#request reconnects by itself when the server closed the
@@ -117,15 +126,19 @@ class TestRemoteFetcherTLS < Minitest::Test
       s = server(keep_alive: false, max_version: max)
       policy = Gem::TLSPolicy.new("version" => 1,
         "key_exchange" => { "allowed_groups" => [PQ_GROUP, CLASSIC_GROUP], "on_mismatch" => "reject", "on_unavailable" => "reject" },
-        "certificate_signature" => { "allowed_algorithms" => [RSA_SHA256], "scope" => "chain_all",
-                                     "on_mismatch" => "reject", "on_unavailable" => "reject" })
+        "certificate_signature" => { "allowed_algorithms" => [RSA_SHA256], "on_mismatch" => "reject", "on_unavailable" => "reject" })
       f = fetcher(policy)
       2.times { assert_equal "ok", f.fetch_path(s.url("/ok")) }
       first, second = f.tls_results.to_a
       assert_equal [version, false], first["connection"].values_at("tls_version", "resumed")
       assert_equal [version, true], second["connection"].values_at("tls_version", "resumed")
       assert_equal true, s.handshakes.last[:resumed]
-      assert_equal first["checks"], second["checks"], "group and peer chain are still reported on resumption"
+      strip = ->(r) { r["checks"].map {|c| c.except("observed_in") } }
+      assert_equal strip[first], strip[second], "group, certificate and verification are still reported on resumption"
+      assert_equal "verified", second["connection"]["authenticated"]
+      assert_equal %w[this_handshake] * 3, first["checks"].map {|c| c["observed_in"] }
+      group_from = version == "TLSv1.3" ? "this_handshake" : "original_handshake"
+      assert_equal ["original_handshake", group_from, "original_handshake"], second["checks"].map {|c| c["observed_in"] }
     end
   end
 
@@ -189,7 +202,7 @@ class TestRemoteFetcherTLS < Minitest::Test
 
     ok = fetcher(group_policy(on_mismatch: "report", on_unavailable: "report"), proxy: "http://127.0.0.1:#{proxy.port}")
     assert_equal "ok", ok.fetch_path(s.url("/ok"))
-    assert_equal s.handshakes.last[:group].to_s.downcase, ok.tls_results.to_a.first["checks"][0]["observed"][0].to_s.downcase if PoCHelper.pq_available?
+    assert_equal s.handshakes.last[:group].to_s.downcase, check(ok.tls_results.to_a.first, "key_exchange")["observed"][0].to_s.downcase if PoCHelper.pq_available?
   ensure
     ENV.update(saved)
     proxy&.close
