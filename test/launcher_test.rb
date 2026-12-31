@@ -1,0 +1,182 @@
+# frozen_string_literal: true
+
+require_relative "test_helper"
+require "open3"
+require "rbconfig"
+require "rubygems_pq_tls_policy/launcher"
+
+class LauncherTest < Minitest::Test
+  Launcher = Gem::PqTlsPolicy::Launcher
+  LIB = File.expand_path("../lib", __dir__)
+  POLICY_VARIABLES = Gem::PqTlsPolicy::Config.constants.grep(/_ENV\z/)
+    .map { |name| Gem::PqTlsPolicy::Config.const_get(name) }.freeze
+  CERT_REQUIRED = { "RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_POLICY" => "pq_required" }.freeze
+  FakeSpec = Struct.new(:version)
+
+  def config(env = {})
+    Gem::PqTlsPolicy::Config.new(env)
+  end
+
+  def run_ruby(env, *args)
+    clean = POLICY_VARIABLES.to_h { |name| [name, nil] }.merge("RUBYOPT" => nil, "BUNDLER_VERSION" => nil)
+    Open3.capture3(clean.merge(env), RbConfig.ruby, *args)
+  end
+
+  def run_launcher(env, *args)
+    run_ruby(env, Launcher::ENTRY, *args)
+  end
+
+  # The launcher set up as for `bundle exec` (no OpenSSL needed), then BODY.
+  def run_prepared(env, body)
+    run_ruby(env, "-e", <<~RUBY)
+      require #{File.join(LIB, 'rubygems_pq_tls_policy/launcher').dump}
+      Launcher = Gem::PqTlsPolicy::Launcher
+      Launcher.send(:prepare, ["exec"], ">= 0.a")
+      #{body}
+    RUBY
+  end
+
+  def check_bundler(version, env)
+    capture_io { Launcher.send(:check_bundler, FakeSpec.new(Gem::Version.new(version)), config(env)) }.last
+  end
+
+  def test_launcher_file_is_named_bundle_and_is_not_executable
+    assert_equal "bundle", File.basename(Launcher::ENTRY)
+    assert File.file?(Launcher::ENTRY)
+    refute File.executable?(Launcher::ENTRY)
+  end
+
+  def test_runs_bundler_silently_without_a_policy
+    out, err, status = run_launcher({}, "--version")
+
+    assert status.success?, err
+    assert_match(/\d+\.\d+\.\d+/, out)
+    refute_includes err, "[rubygems:tls]"
+  end
+
+  def test_takes_the_bundler_version_argument_like_the_stock_stub
+    out, err, status = run_launcher({}, "_0.0.1_", "--version")
+
+    refute status.success?
+    assert_empty out
+    assert_match(/bundler \(= 0\.0\.1\)/, err)
+  end
+
+  def test_invalid_configuration_stops_before_bundler
+    out, err, status = run_launcher({ "RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY" => "bogus" }, "--version")
+
+    assert_equal 1, status.exitstatus
+    assert_empty out
+    assert_includes err, "Bundler was not started"
+    assert_includes err, "InvalidConfiguration"
+  end
+
+  def test_unexpected_setup_error_stops_before_bundler
+    out, err, status = run_ruby(CERT_REQUIRED, "-e", <<~RUBY, "--", "--version")
+      require #{File.join(LIB, 'rubygems_pq_tls_policy/launcher').dump}
+      def (Gem::PqTlsPolicy).install_hook!; raise IOError, "boom"; end
+      Gem::PqTlsPolicy::Launcher.start
+    RUBY
+
+    assert_equal 1, status.exitstatus
+    assert_empty out
+    assert_includes err, "Bundler was not started: boom (IOError)"
+  end
+
+  def test_old_bundler_is_refused_under_a_required_policy
+    error = assert_raises(Gem::PqTlsPolicy::UnsupportedRuntime) { check_bundler("2.4.22", CERT_REQUIRED) }
+    assert_includes error.message, "refusing to run Bundler 2.4.22 under a required policy"
+  end
+
+  def test_old_bundler_is_reported_when_observing
+    err = check_bundler("2.4.22", "RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_TRACE" => "1")
+    assert_includes err, "metadata connections are not reported"
+  end
+
+  def test_supported_bundler_is_accepted_and_a_newer_one_is_reported
+    require "rubygems/request"
+    skip "this RubyGems has no Gem::Net::HTTP" unless Gem::PqTlsPolicy.send(:vendored_net_http)
+
+    assert_empty check_bundler("2.5.0", CERT_REQUIRED)
+    assert_empty check_bundler("4.1.4", CERT_REQUIRED)
+    assert_includes check_bundler("4.2.0.dev", CERT_REQUIRED), "newer than the versions tested"
+  end
+
+  def test_policy_stays_when_the_environment_changes
+    out, _err, status = run_prepared(CERT_REQUIRED, <<~RUBY)
+      ENV.delete("RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_POLICY")
+      puts Gem::PqTlsPolicy.config.cert_signature_pq_required?
+    RUBY
+
+    assert status.success?
+    assert_equal "true\n", out
+  end
+
+  def test_failure_turns_a_successful_exit_into_a_failure_and_is_reported_once
+    _out, err, status = run_prepared(CERT_REQUIRED, <<~RUBY)
+      Launcher.record_failure(Gem::PqTlsPolicy::Violation.new("first"))
+      Launcher.record_failure(Gem::PqTlsPolicy::Violation.new("second"))
+    RUBY
+
+    assert_equal 1, status.exitstatus
+    assert_equal 1, err.scan("TLS policy failure: first").size
+    refute_includes err, "second"
+  end
+
+  def test_failure_keeps_another_exit_status
+    _out, err, status = run_prepared(CERT_REQUIRED, <<~RUBY)
+      Launcher.record_failure(Gem::PqTlsPolicy::Violation.new("first"))
+      exit 7
+    RUBY
+
+    assert_equal 7, status.exitstatus
+    assert_includes err, "TLS policy failure: first"
+  end
+
+  def test_no_failure_keeps_the_exit_status
+    _out, err, status = run_prepared(CERT_REQUIRED, "exit 0")
+
+    assert status.success?
+    assert_empty err
+  end
+
+  def test_failure_stops_kernel_exec
+    out, err, status = run_prepared(CERT_REQUIRED, <<~RUBY)
+      Launcher.record_failure(Gem::PqTlsPolicy::Violation.new("first"))
+      Kernel.exec(#{RbConfig.ruby.dump}, "-e", "puts :replaced")
+    RUBY
+
+    assert_equal 1, status.exitstatus
+    assert_empty out
+    assert_includes err, "TLS policy failure: first"
+  end
+
+  def test_kernel_exec_works_without_a_failure
+    out, _err, status = run_prepared(CERT_REQUIRED, %(Kernel.exec(#{RbConfig.ruby.dump}, "-e", "puts :replaced")))
+
+    assert status.success?
+    assert_equal "replaced\n", out
+  end
+
+  # The listener would accept a connection; none must arrive.
+  def test_connections_are_refused_before_connecting_after_a_failure
+    out, err, status = run_prepared(CERT_REQUIRED, <<~RUBY)
+      require "socket"
+      server = TCPServer.new("127.0.0.1", 0)
+      Launcher.record_failure(Gem::PqTlsPolicy::Violation.new("first"))
+      2.times do
+        begin
+          Gem::Net::HTTP.new("127.0.0.1", server.addr[1]).start
+        rescue Gem::PqTlsPolicy::Violation => e
+          puts e.message
+        end
+      end
+      puts "accepted=\#{!server.wait_readable(0.2).nil?}"
+    RUBY
+
+    assert_equal 1, status.exitstatus
+    assert_equal 2, out.scan("connection refused because the TLS policy already failed").size
+    assert_includes out, "accepted=false"
+    assert_includes err, "2 later connection attempt(s) were refused"
+  end
+end

@@ -180,7 +180,7 @@ module Gem
         if config.trace?
           # "unobservable": this runtime has no API. nil: the API reported none.
           warn "[rubygems:tls] host=#{hostname} version=#{safe_ssl_version(socket)} " \
-            "cipher=#{safe_cipher_name(socket)} group=#{observable ? group.inspect : 'unobservable'}"
+            "cipher=#{safe_cipher_name(socket)} group=#{observable ? group.inspect : 'unobservable'}#{local_port_field(socket)}"
         end
 
         return unless config.pq_required? && !allowed_group?(group, config.allowed_groups)
@@ -237,7 +237,7 @@ module Gem
 
         if config.cert_signature_trace?
           warn "[rubygems:tls] host=#{hostname} cert_signature_scope=#{verdict.scope} " \
-            "cert_signature_algorithms=#{verdict.algorithms.inspect} cert_pq=#{verdict.compliant?}"
+            "cert_signature_algorithms=#{verdict.algorithms.inspect} cert_pq=#{verdict.compliant?}#{local_port_field(socket)}"
         end
 
         if config.cert_signature_pq_required? && !verdict.compliant?
@@ -256,6 +256,14 @@ module Gem
         return buffered.io if buffered.respond_to?(:io)
 
         buffered
+      end
+
+      # Lets a server-side record be matched to this line.
+      def local_port_field(socket)
+        io = socket.respond_to?(:to_io) ? socket.to_io : socket
+        " local_port=#{io.local_address.ip_port}"
+      rescue StandardError
+        ""
       end
 
       def peer_cert_chain(socket)

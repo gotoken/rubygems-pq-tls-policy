@@ -63,9 +63,9 @@ module Gem
           load_bundler(requirement)
         end
 
-        # A policy is configured when it enforces or reports anything.
+        # True when anything is enforced or reported, a trace variable alone included.
         def policy?(config)
-          config.enabled? || config.trace? || config.cert_signature_trace?
+          config.enabled?
         end
 
         def enforced?(config)
@@ -90,7 +90,15 @@ module Gem
         # in a process that already activated the default one. There the
         # check runs before the first connection instead.
         def runtime_checked!
-          @runtime_checked ||= Gem::PqTlsPolicy.validate_runtime!(config)
+          @runtime_checked ||= begin
+            Gem::PqTlsPolicy.validate_runtime!(config)
+          rescue Error => e
+            # Tracing alone never stops a command.
+            raise unless config.trace_only?
+
+            warn "#{PREFIX} warning: tracing is not available: #{e.message} (#{e.class})"
+            true
+          end
         end
 
         def report_failure
@@ -158,7 +166,9 @@ module Gem
           if version < MIN_BUNDLER || !Gem::PqTlsPolicy.send(:vendored_net_http)
             message = "Bundler #{version} fetches gem metadata outside this policy " \
               "(Bundler #{MIN_BUNDLER} or newer on RubyGems 3.5 or newer is needed)"
-            raise UnsupportedRuntime, "#{message}; refusing to run it" if enforced?(config)
+            if enforced?(config)
+              raise UnsupportedRuntime, "#{message}; refusing to run Bundler #{version} under a required policy"
+            end
 
             warn "#{PREFIX} warning: #{message}; its metadata connections are not reported."
           elsif version.release >= UNTESTED_BUNDLER
