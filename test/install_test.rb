@@ -290,6 +290,13 @@ class InstallTest < Minitest::Test
   def require_vendored_net_http
     return if run_ruby({}, "p !!vendored?") == "true\n"
 
+    skip_without_vendored_net_http
+  end
+
+  # Set where Gem::Net::HTTP is expected, so that losing it cannot pass as a skip.
+  def skip_without_vendored_net_http
+    flunk "no vendored Gem::Net::HTTP" if ENV["REQUIRE_VENDORED_NET_HTTP"] == "1"
+
     skip "no vendored Gem::Net::HTTP"
   end
 
@@ -328,7 +335,7 @@ class InstallTest < Minitest::Test
         success = system(clean.merge(env), RbConfig.ruby, "-I", LIB, "-e", PRELUDE + script,
           out: out.path, err: err.path)
         stderr = File.read(err.path)
-        skip "no vendored Gem::Net::HTTP" if !success && stderr.start_with?("SKIP")
+        skip_without_vendored_net_http if !success && stderr.start_with?("SKIP")
         assert success, stderr
         stream == :out ? File.read(out.path) : stderr
       end

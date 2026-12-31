@@ -34,6 +34,10 @@ jobs:
     container:
       image: ${{ matrix.ruby_image }}
     timeout-minutes: 30
+    env:
+      # Every image below covers Bundler metadata, so a skip is a failure.
+      REQUIRE_BUNDLER_METADATA: "1"
+      REQUIRE_VENDORED_NET_HTTP: "1"
 
     strategy:
       fail-fast: false

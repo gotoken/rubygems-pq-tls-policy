@@ -326,6 +326,7 @@ script/integration-docker
 ```
 
 This runs `script/integration` in the official `ruby:4.1.0-trixie` image, which currently provides Ruby 4.1.0 linked against OpenSSL 3.5.
+It sets `REQUIRE_BUNDLER_METADATA=1`, which makes the script fail instead of skipping the Bundler metadata checks; set it to `0` for an image whose Bundler is not covered.
 It also verifies that an installed plugin auto-load on `ruby:4.1.0-bookworm` fails closed before the requested `gem` operation runs.
 
 To use another image:

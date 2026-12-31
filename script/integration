@@ -155,6 +155,9 @@ require_integration_tls_support
 BUNDLER_METADATA=""
 if bundler_metadata_covered; then
   BUNDLER_METADATA=1
+elif [[ "${REQUIRE_BUNDLER_METADATA:-}" == "1" ]]; then
+  echo "REQUIRE_BUNDLER_METADATA=1, but this RubyGems/Bundler does not cover Bundler metadata requests" >&2
+  exit 1
 fi
 
 echo "== prepare fixture repository"

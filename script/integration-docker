@@ -9,6 +9,7 @@ docker run --rm \
   -v "${ROOT}:/work" \
   -w /work \
   -e PORT="${PORT:-8443}" \
+  -e REQUIRE_BUNDLER_METADATA="${REQUIRE_BUNDLER_METADATA:-1}" \
   "${IMAGE}" \
   bash -lc "bundle install && script/integration && script/classic-client-integration"
 
