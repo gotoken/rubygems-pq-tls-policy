@@ -28,8 +28,16 @@ class LauncherTest < Minitest::Test
     run_ruby(env, Launcher::ENTRY, *args)
   end
 
+  # The launcher's guards need the RubyGems copy of net-http (RubyGems 3.5).
+  def guards_available?
+    require "rubygems/request"
+    !Gem::PqTlsPolicy.send(:vendored_net_http).nil?
+  end
+
   # The launcher set up as for `bundle exec` (no OpenSSL needed), then BODY.
   def run_prepared(env, body)
+    skip "this RubyGems has no Gem::Net::HTTP" unless guards_available?
+
     run_ruby(env, "-e", <<~RUBY)
       require #{File.join(LIB, 'rubygems_pq_tls_policy/launcher').dump}
       Launcher = Gem::PqTlsPolicy::Launcher
@@ -61,7 +69,7 @@ class LauncherTest < Minitest::Test
 
     refute status.success?
     assert_empty out
-    assert_match(/bundler \(= 0\.0\.1\)/, err)
+    assert_match(/bundler.*\(= 0\.0\.1\)/, err)
   end
 
   def test_invalid_configuration_stops_before_bundler
@@ -96,8 +104,7 @@ class LauncherTest < Minitest::Test
   end
 
   def test_supported_bundler_is_accepted_and_a_newer_one_is_reported
-    require "rubygems/request"
-    skip "this RubyGems has no Gem::Net::HTTP" unless Gem::PqTlsPolicy.send(:vendored_net_http)
+    skip "this RubyGems has no Gem::Net::HTTP" unless guards_available?
 
     assert_empty check_bundler("2.5.0", CERT_REQUIRED)
     assert_empty check_bundler("4.1.4", CERT_REQUIRED)
@@ -112,7 +119,19 @@ class LauncherTest < Minitest::Test
     end
   end
 
+  def test_required_policy_is_refused_without_the_rubygems_copy_of_net_http
+    skip "this RubyGems has Gem::Net::HTTP" if guards_available?
+
+    out, err, status = run_launcher(CERT_REQUIRED, "--version")
+
+    assert_equal 1, status.exitstatus
+    assert_empty out
+    assert_includes err, "this RubyGems has no Gem::Net::HTTP"
+  end
+
   def test_bundler_found_first_on_the_load_path_is_the_one_checked
+    skip "this RubyGems has no Gem::Net::HTTP" unless guards_available?
+
     with_fake_bundler("2.4.22") do |dir|
       out, err, status = run_ruby(CERT_REQUIRED.merge("RUBYLIB" => dir), Launcher::ENTRY, "--version")
 
@@ -123,6 +142,8 @@ class LauncherTest < Minitest::Test
   end
 
   def test_bundler_loaded_before_the_launcher_is_checked
+    skip "this RubyGems has no Gem::Net::HTTP" unless guards_available?
+
     with_fake_bundler("2.4.22") do |dir|
       _out, err, status = run_ruby(CERT_REQUIRED, "-I#{dir}", "-rbundler", Launcher::ENTRY, "--version")
 

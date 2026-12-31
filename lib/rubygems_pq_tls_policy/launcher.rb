@@ -117,7 +117,8 @@ module Gem
         # to refuse it. Only the host is printed.
         def plain_http(http)
           host = http.address.to_s
-          return if @plain_http_mutex.synchronize { @plain_http_hosts.include?(host) || !@plain_http_hosts.push(host) }
+          first = @plain_http_mutex.synchronize { !@plain_http_hosts.include?(host) && @plain_http_hosts.push(host) }
+          return unless first
 
           Gem::PqTlsPolicy.say "#{PREFIX} warning: the connection to host=#{host} is not TLS; the TLS policy does not apply to it."
         end
@@ -189,7 +190,7 @@ module Gem
         # before this file runs. So load it and judge what is there, before
         # its command line starts.
         def check_loaded_bundler(requirement)
-          Gem.activate_bin_path("bundler", "bundle", requirement)
+          activate_bundler(requirement)
           require "bundler"
           loaded = Gem::Version.new(::Bundler::VERSION)
           check_bundler(loaded, config) unless @checked_bundler == loaded
@@ -247,12 +248,20 @@ module Gem
           1
         end
 
+        # The same calls as the `bundle` stub of each RubyGems generation.
         def load_bundler(requirement)
           if Gem.respond_to?(:activate_and_load_bin_path)
             Gem.activate_and_load_bin_path("bundler", "bundle", requirement)
           else
-            load Gem.activate_bin_path("bundler", "bundle", requirement)
+            load activate_bundler(requirement)
           end
+        end
+
+        def activate_bundler(requirement)
+          return Gem.activate_bin_path("bundler", "bundle", requirement) if Gem.respond_to?(:activate_bin_path)
+
+          gem "bundler", requirement
+          Gem.bin_path("bundler", "bundle", requirement)
         end
 
         # Registered before Bundler is loaded, so it runs after Bundler's own
