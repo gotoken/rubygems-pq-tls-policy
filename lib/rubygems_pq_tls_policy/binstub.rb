@@ -22,11 +22,22 @@ module Gem
 
         require "rubygems"
 
+        # Looks in the gem directories instead of asking RubyGems, which lists
+        # only the application's gems inside `bundle exec`. Nothing is activated.
         launcher =
           if defined?(Gem::PqTlsPolicy::Launcher::ENTRY)
             Gem::PqTlsPolicy::Launcher::ENTRY # nested `bundle` in the same process
-          elsif (spec = Gem::Specification.find_all_by_name("rubygems-pq-tls-policy").max_by(&:version))
-            File.join(spec.full_gem_path, "lib", "rubygems_pq_tls_policy", "launcher", "bundle")
+          else
+            dirs = Gem.path + [Gem.default_dir, ENV["BUNDLER_ORIG_GEM_HOME"]] +
+              ENV["BUNDLER_ORIG_GEM_PATH"].to_s.split(File::PATH_SEPARATOR)
+            pattern = "gems/rubygems-pq-tls-policy-*/lib/rubygems_pq_tls_policy/launcher/bundle"
+            found = dirs.compact.uniq.flat_map do |dir|
+              Dir.glob(pattern, base: dir).map { |path| File.join(dir, path) }
+            end
+            found.max_by do |path|
+              version = path[%r{/rubygems-pq-tls-policy-([^/]+)/lib/}, 1]
+              Gem::Version.new(Gem::Version.correct?(version) ? version : "0")
+            end
           end
 
         unless launcher && File.file?(launcher)
