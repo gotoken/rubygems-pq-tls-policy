@@ -272,6 +272,22 @@ class PolicyTest < Minitest::Test
     end
   end
 
+  def test_trace_is_printed_when_warnings_are_off
+    verbose = $VERBOSE
+    with_env("RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_TRACE" => "1") do
+      http = Gem::PqTlsPolicy.extend_net_http_connection!(FakeHTTP.new(FakeSocket.new("x25519")))
+
+      _out, err = capture_io do
+        $VERBOSE = nil
+        http.send(:connect)
+      end
+
+      assert_includes err, 'group="x25519"'
+    end
+  ensure
+    $VERBOSE = verbose
+  end
+
   def test_unknown_group_is_rejected
     with_env(
       "RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY" => "pq_required",

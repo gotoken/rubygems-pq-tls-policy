@@ -66,8 +66,14 @@ module Gem
         nil
       end
 
+      # Kernel#warn prints nothing when $VERBOSE is nil (ruby -W0, and the
+      # process in which bundler/inline installs). Reports must not depend on it.
+      def say(message)
+        $stderr.write("#{message}\n")
+      end
+
       def warn_unavailable(message)
-        warn "[rubygems:tls] #{message}" if config.trace?
+        say "[rubygems:tls] #{message}" if config.trace?
       end
 
       def extend_net_http_connection!(http)
@@ -178,7 +184,7 @@ module Gem
         message = "host=#{hostname.inspect} could not be checked: #{e.message} (#{e.class})"
         raise Violation, "RubyGems gem-server TLS policy violation: #{message}" if required
 
-        warn "[rubygems:tls] warning: #{message}"
+        say "[rubygems:tls] warning: #{message}"
       end
 
       def check_key_exchange_policy!(socket, hostname, config)
@@ -189,7 +195,7 @@ module Gem
 
         if config.trace?
           # "unobservable": this runtime has no API. nil: the API reported none.
-          warn "[rubygems:tls] host=#{hostname} version=#{safe_ssl_version(socket)} " \
+          say "[rubygems:tls] host=#{hostname} version=#{safe_ssl_version(socket)} " \
             "cipher=#{safe_cipher_name(socket)} group=#{observable ? group.inspect : 'unobservable'}#{local_port_field(socket)}"
         end
 
@@ -230,10 +236,10 @@ module Gem
           config.trace? || config.cert_signature_trace?
 
         if !vendored_net_http || Gem::Version.new(Bundler::VERSION) < Gem::Version.new("2.5.0")
-          warn "[rubygems:tls] warning: Bundler metadata requests are not covered by " \
+          say "[rubygems:tls] warning: Bundler metadata requests are not covered by " \
             "this policy with this RubyGems/Bundler version."
         elsif !Bundler.autoload?(:Fetcher) && Bundler.const_defined?(:Fetcher, false)
-          warn "[rubygems:tls] warning: Bundler was already fetching when this policy was " \
+          say "[rubygems:tls] warning: Bundler was already fetching when this policy was " \
             "loaded, so metadata requests made before this point may not have been checked. " \
             "Preload the policy with RUBYOPT=-r#{File.expand_path('rubygems_plugin.rb', __dir__)}"
         end
@@ -246,7 +252,7 @@ module Gem
         verdict = Gem::PqTlsPolicy::CertificateSignature.evaluate(chain, config)
 
         if config.cert_signature_trace?
-          warn "[rubygems:tls] host=#{hostname} cert_signature_scope=#{verdict.scope} " \
+          say "[rubygems:tls] host=#{hostname} cert_signature_scope=#{verdict.scope} " \
             "cert_signature_algorithms=#{verdict.algorithms.inspect} cert_pq=#{verdict.compliant?}#{local_port_field(socket)}"
         end
 

@@ -15,7 +15,7 @@ launcher = Gem::PqTlsPolicy::Launcher::ENTRY
 abort "pq-bundle: #{launcher} is missing, so Bundler was not started." unless File.file?(launcher)
 
 unless Gem::PqTlsPolicy::Launcher.policy?(Gem::PqTlsPolicy.config)
-  warn "[rubygems:tls] pq-bundle: no TLS policy is configured; running Bundler without one."
+  Gem::PqTlsPolicy.say "[rubygems:tls] pq-bundle: no TLS policy is configured; running Bundler without one."
 end
 
 exec(RbConfig.ruby, launcher, *ARGV)

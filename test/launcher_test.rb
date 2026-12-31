@@ -123,6 +123,36 @@ class LauncherTest < Minitest::Test
     refute_includes err, "second"
   end
 
+  def test_failure_is_reported_when_warnings_are_off
+    _out, err, status = run_prepared(CERT_REQUIRED, <<~RUBY)
+      $VERBOSE = nil
+      Launcher.record_failure(Gem::PqTlsPolicy::Violation.new("first"))
+    RUBY
+
+    assert_equal 1, status.exitstatus
+    assert_includes err, "TLS policy failure: first"
+  end
+
+  def test_unforeseen_error_in_the_check_is_a_failure_when_required
+    out, err, status = run_prepared(CERT_REQUIRED, <<~RUBY)
+      module Boom
+        def check_certificate_signature_policy!(*)
+          raise IOError, "boom"
+        end
+      end
+      Gem::PqTlsPolicy.singleton_class.prepend(Boom)
+      begin
+        Gem::PqTlsPolicy.check_net_http_connection!(Object.new)
+      rescue Gem::PqTlsPolicy::Violation => e
+        puts e.message
+      end
+    RUBY
+
+    assert_equal 1, status.exitstatus
+    assert_includes out, "could not be checked"
+    assert_includes err, "TLS policy failure"
+  end
+
   def test_failure_keeps_another_exit_status
     _out, err, status = run_prepared(CERT_REQUIRED, <<~RUBY)
       Launcher.record_failure(Gem::PqTlsPolicy::Violation.new("first"))

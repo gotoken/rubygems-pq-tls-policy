@@ -41,6 +41,27 @@ module Gem
         private :connect
       end
 
+      # Wraps the whole check, so that nothing raised by it gets past the
+      # record of the failure. An error the check did not foresee counts as a
+      # failed check where the policy is required.
+      module CheckGuard
+        def check_net_http_connection!(http)
+          super
+        rescue Gem::PqTlsPolicy::Error => e
+          Launcher.record_failure(e)
+          raise
+        rescue StandardError, ScriptError => e
+          message = "connection could not be checked: #{e.message} (#{e.class})"
+          unless Launcher.enforced?(config)
+            say "#{PREFIX} warning: #{message}"
+            return true
+          end
+          violation = Gem::PqTlsPolicy::Violation.new("RubyGems gem-server TLS policy violation: #{message}")
+          Launcher.record_failure(violation)
+          raise violation
+        end
+      end
+
       # Bundler replaces its process with Kernel.exec in a few places. at_exit
       # does not run then, so a failed policy would go unreported.
       module ExecGuard
@@ -97,7 +118,7 @@ module Gem
             # Tracing alone never stops a command.
             raise unless config.trace_only?
 
-            warn "#{PREFIX} warning: tracing is not available: #{e.message} (#{e.class})"
+            Gem::PqTlsPolicy.say "#{PREFIX} warning: tracing is not available: #{e.message} (#{e.class})"
             true
           end
         end
@@ -107,7 +128,7 @@ module Gem
 
           @reported = true
           refused = @refused.zero? ? "" : " #{@refused} later connection attempt(s) were refused."
-          warn "#{PREFIX} TLS policy failure: #{failure.message} (#{failure.class}).#{refused}"
+          Gem::PqTlsPolicy.say "#{PREFIX} TLS policy failure: #{failure.message} (#{failure.class}).#{refused}"
         end
 
         private
@@ -132,7 +153,7 @@ module Gem
           config.validate!
           @config = config
           @refused = 0
-          Gem::PqTlsPolicy.singleton_class.prepend(PinnedConfig)
+          Gem::PqTlsPolicy.singleton_class.prepend(PinnedConfig, CheckGuard)
           at_exit { finish }
 
           Gem::PqTlsPolicy.install_hook!
@@ -171,9 +192,9 @@ module Gem
               raise UnsupportedRuntime, "#{message}; refusing to run Bundler #{version} under a required policy"
             end
 
-            warn "#{PREFIX} warning: #{message}; its metadata connections are not reported."
+            Gem::PqTlsPolicy.say "#{PREFIX} warning: #{message}; its metadata connections are not reported."
           elsif version.release >= UNTESTED_BUNDLER
-            warn "#{PREFIX} warning: Bundler #{version} is newer than the versions tested with this policy."
+            Gem::PqTlsPolicy.say "#{PREFIX} warning: Bundler #{version} is newer than the versions tested with this policy."
           end
         end
 
@@ -184,7 +205,7 @@ module Gem
         rescue StandardError, ScriptError => e
           raise unless failure
 
-          warn "#{PREFIX} Bundler stopped with #{e.class}." unless e.is_a?(Gem::PqTlsPolicy::Error)
+          Gem::PqTlsPolicy.say "#{PREFIX} Bundler stopped with #{e.class}." unless e.is_a?(Gem::PqTlsPolicy::Error)
           exit bundler_exit_status(e)
         end
 

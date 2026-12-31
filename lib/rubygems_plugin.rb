@@ -20,7 +20,7 @@ begin
     # Nothing configured: leave it to RubyGems.
     raise unless %w[KEY_EXCHANGE CERT_SIGNATURE].any? { |name| %w[1 true yes on].include?(ENV["RUBYGEMS_GEM_SERVER_TLS_#{name}_TRACE"].to_s.downcase) }
 
-    warn "[rubygems:tls] warning: tracing is not available: #{e.message} (#{e.class})"
+    $stderr.write("[rubygems:tls] warning: tracing is not available: #{e.message} (#{e.class})\n")
   end
 rescue SystemExit => e
   $stdout.flush
