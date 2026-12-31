@@ -22,10 +22,9 @@ pq-bundle-binstub ~/pq-bin   # writes ~/pq-bin/bundle and nothing else
 PATH="$HOME/pq-bin:$PATH" bundle install
 ```
 
-`pq-bundle-binstub` does not change `PATH`, shell configuration or the
-`bundle` that RubyGems installed. It refuses to replace a `bundle` it did not
-write and a symbolic link. Delete the file to undo. The binstub finds the
-installed gem each time it runs, so it keeps working after a gem update.
+`pq-bundle-binstub` changes neither `PATH`, shell configuration nor the stock
+`bundle`, and refuses to replace a symbolic link or a `bundle` it did not
+write. The binstub finds the installed gem each time it runs.
 
 Both use the same policy variables as the plugin (see the README). Without
 any, they run Bundler unchanged; `pq-bundle` then says so on standard error,
@@ -69,6 +68,9 @@ With a policy configured:
   loads in child RubyGems and Bundler processes, with the limits described in
   the README. With the binstub directory first in `PATH`, a child `bundle`
   runs through the binstub.
+- A program started with `ruby` does not pass through either entry point, so
+  `bundler/inline`, `require "bundler/setup"` with auto-install and its own
+  use of `Gem::RemoteFetcher` get only the plugin; preload it as in the README.
 - `pq-bundle _VERSION_ ...` does not work: the wrapper RubyGems generates for
   `pq-bundle` reads that argument as a version of this gem. Use
   `BUNDLER_VERSION=VERSION pq-bundle ...` or the binstub.
