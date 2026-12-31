@@ -22,7 +22,7 @@ BOTH = %w[
   connection-reuse unrelated-traffic gem-install gem-push launcher-bundler-2.7
   launcher-exec-auto-install launcher-policy-removed-by-gemfile
   launcher-policy-removed-then-version-switch launcher-update-bundler
-  bundler-2.5.7 bundler-2.5.23 bundler-2.6.9 bundler-4.0.26 untested-bundler untested-bundler-allowed
+  project-ca bundler-2.5.7 bundler-2.5.23 bundler-2.6.9 bundler-4.0.26 untested-bundler untested-bundler-allowed
 ].freeze
 COMPLIANT_ONLY = %w[redirect-to-compliant setup-without-auto-install].freeze
 NONCOMPLIANT_ONLY = %w[

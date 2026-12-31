@@ -134,11 +134,13 @@ A group or a certificate tells something about the gem server only if the server
 
 | Field | Meaning |
 |---|---|
-| `authenticated=true` | Certificate verification and hostname verification were both on, and the chain verified. |
+| `authenticated=true` | Certificate verification and hostname verification were both on, and the chain verified against the trust anchors RubyGems or Bundler is configured with. |
 | `authenticated=false` | Verification was off (`:ssl_verify_mode: 0` in `.gemrc`, `BUNDLE_SSL_VERIFY_MODE=0` or `ssl_verify_mode` in any Bundler configuration file, `verify_hostname = false`), or the chain did not verify. |
 | `authenticated=unknown` | The runtime did not report the state, or a `verify_callback` other than RubyGems' own decided it. |
 
 With a required policy, any connection that is not `authenticated=true` is rejected before a request is sent, with a `TLS authentication policy violation`. This also holds when a project's `.bundle/config` switches verification off. When only observing, the connection continues and the trace says what was found.
+
+The trust anchors are whatever the client was configured with: the system store, `SSL_CERT_FILE`, `:ssl_ca_cert` in `.gemrc`, or `ssl_ca_cert` in a Bundler configuration file, including a project's `.bundle/config`, which takes precedence over the environment. A project can therefore name its own CA and still be reported `authenticated=true`; the policy does not override Bundler's settings and does not warn about this.
 
 The plugin does not verify anything itself and does not change these settings. It reads the client's settings and `SSLSocket#verify_result`, which also covers a session first accepted without verification and resumed later.
 

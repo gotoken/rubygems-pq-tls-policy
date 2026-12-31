@@ -100,6 +100,9 @@ With a policy configured:
   in-process. They only act after a policy failure, where they exit instead.
 - After a policy failure Bundler's own error output is off for the rest of the
   process; a later unrelated error is reported by its class name only.
+- A project's `.bundle/config` can name the CA file (`ssl_ca_cert`). Such a
+  connection is verified against that CA and counts as authenticated; there
+  is no warning. Switching verification off there is rejected.
 - RubyGems itself is not range-checked: a RubyGems newer than 4.1.4 runs
   without a warning, also under `gem` commands. RubyGems older than 3.5 is
   refused under a required policy. That case and Windows are untested.

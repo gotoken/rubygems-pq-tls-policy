@@ -74,6 +74,7 @@ Their servers are compliant in the only variant they run (listed as
 |---|---|---|
 | `plain-http-source`, `plain-http-mirror` (Bundler), `plain-http-gem-install`, `plain-http-gem-fetch` | fails with the plain HTTP message; the port 80 listener of the fixture sees no TCP connection | succeeds over plain HTTP; one warning per host |
 | `verify-none-bundler-env` (`BUNDLE_SSL_VERIFY_MODE=0`), `verify-none-project-config` (the project's `.bundle/config`), `verify-none-gemrc` | fails with the authentication message; no request and no `authenticated=true` | succeeds; `authenticated=false` is reported |
+| `project-ca` (the fixture's CA is named only by `BUNDLE_SSL_CA_CERT` in the project's `.bundle/config`; `bundle lock`) | as any other run, reported `authenticated=true` | the same |
 | `combined-policies` (both required; the noncompliant server fails both) | one error naming both checks, both trace lines, no request | not run |
 | `bundler-2.5.7`, `bundler-2.5.23`, `bundler-2.6.9`, `bundler-4.0.26`, `launcher-bundler-2.7`, `version-switch` (4.1.3) | as any other run | as any other run |
 | `old-bundler-2.5.6` | refused before any connection by `pq-bundle` and the binstub | not run: its downloads fail when the policy is loaded first |

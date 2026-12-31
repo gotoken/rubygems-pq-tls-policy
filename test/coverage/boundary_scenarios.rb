@@ -46,6 +46,16 @@ module CoverageScenarios
     c.bundle("install")
   end
 
+  # Trust anchors named by the project: the connection is verified, against a
+  # CA the project chose, and counts as authenticated. Nothing else in the
+  # client's environment trusts the fixture's CA here.
+  define("project-ca", trusted_by_project: true) do |c|
+    FileUtils.mkdir_p("#{c.app}/.bundle")
+    File.write("#{c.app}/.bundle/config", "---\nBUNDLE_SSL_CA_CERT: \"#{c.env.delete('SSL_CERT_FILE')}\"\n")
+    c.gemfile('"pqfix_app"')
+    c.bundle("lock")
+  end
+
   define("verify-none-gemrc", via: :gem, unauthenticated: true, **REJECTED_WHATEVER_THE_SERVER) do |c|
     File.write("#{c.env['HOME']}/.gemrc", "---\n:ssl_verify_mode: 0\n")
     c.gem("install", "pqfix_app", "--clear-sources", "--source", SOURCE, "--no-document")

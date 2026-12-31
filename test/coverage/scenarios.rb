@@ -60,12 +60,14 @@ module CoverageScenarios
   # the handshakes an older Bundler leaves unreported when only observing.
   # plain: hosts that also listen without TLS on port 80; a required policy
   # must not connect to them. unauthenticated: the client switches
-  # verification off. enforce_only: runs only with a required policy. combined: both policies are required, and the
-  # noncompliant server fails both. refused: a required policy must stop the
-  # command before any connection. warning: a line a policy must print once, by :enforce and :observe.
+  # verification off. trusted_by_project: the project's configuration names
+  # the CA. enforce_only: runs only with a required policy. combined: both
+  # policies are required, and the noncompliant server fails both. refused: a
+  # required policy must stop the command before any connection. warning: a
+  # line a policy must print once, by :enforce and :observe.
   Scenario = Struct.new(:name, :variants, :listeners, :noncompliant, :succeeded, :cert, :offline, :reuse,
     :unrelated, :secret, :via, :old_bundler_gap, :plain, :unauthenticated, :combined, :refused, :warning,
-    :enforce_only,
+    :enforce_only, :trusted_by_project,
     :run, keyword_init: true)
   EXIT_ZERO = ->(statuses, _output) { statuses.all?(&:zero?) }
   # `bundle outdated` exits 1 when it finds something.
@@ -504,7 +506,7 @@ module CoverageScenarios
     checks["messages"] = our_lines(output) == expected_lines(context, options) if mode == "none"
     checks["declared_command"] = context.commands.uniq == [scenario.via]
     traits_checks(scenario, variant, server_log, output, context, comparison, checks)
-    boundary_checks(scenario, enforce, mode, server_log, output, comparison, checks)
+    boundary_checks(scenario, variant, enforce, mode, server_log, output, comparison, checks)
     if !scenario.offline && !scenario.plain && comparison["handshakes"].zero? && comparison["failed_handshakes"].zero? && outcome != "refused"
       checks["server_contacted"] = false
     end
@@ -569,7 +571,7 @@ module CoverageScenarios
 
   # What the scenarios about plain HTTP, authentication, combined policies
   # and warnings add to the ordinary checks.
-  def self.boundary_checks(scenario, enforce, mode, server_log, output, comparison, checks)
+  def self.boundary_checks(scenario, variant, enforce, mode, server_log, output, comparison, checks)
     reporting = mode != "none"
     if scenario.plain
       plain = server_log.lines.grep(/"listener":"plain:/)
@@ -592,9 +594,13 @@ module CoverageScenarios
         checks["no_request"] = comparison["requests"].zero?
       end
     end
-    if scenario.combined && comparison["requests"].zero?
+    if scenario.combined && variant == "noncompliant"
       checks["both_checks_named"] = output.match?(/failed 2 checks: \(1\) .*key exchange policy violation.* \(2\) .*certificate signature policy violation/)
       checks["both_traces"] = output.match?(/group="X25519" authenticated=true/i) && output.include?("cert_pq=false")
+    end
+    if scenario.trusted_by_project && reporting && variant == "compliant"
+      checks["authenticated_by_project_ca"] = output.include?("authenticated=true") &&
+        !output.include?("authenticated=false")
     end
     expected = scenario.warning && scenario.warning[enforce ? :enforce : :observe]
     checks["warning_once"] = output.scan(expected).size == 1 if expected && reporting
