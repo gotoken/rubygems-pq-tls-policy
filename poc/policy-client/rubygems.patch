@@ -1,0 +1,531 @@
+diff --git a/Manifest.txt b/Manifest.txt
+index c47f533..ce32775 100644
+--- a/Manifest.txt
++++ b/Manifest.txt
+@@ -480,6 +480,7 @@ lib/rubygems/ssl_certs/rubygems.org/GlobalSign.pem
+ lib/rubygems/stub_specification.rb
+ lib/rubygems/target_rbconfig.rb
+ lib/rubygems/text.rb
++lib/rubygems/tls_policy.rb
+ lib/rubygems/uninstaller.rb
+ lib/rubygems/unknown_command_spell_checker.rb
+ lib/rubygems/update_suggestion.rb
+diff --git a/lib/bundler/fetcher.rb b/lib/bundler/fetcher.rb
+index b2255da..7a26e6c 100644
+--- a/lib/bundler/fetcher.rb
++++ b/lib/bundler/fetcher.rb
+@@ -133,9 +133,11 @@ class << self
+     self.api_timeout    = Bundler.settings[:timeout] # How long to wait for each API call
+     self.max_retries    = Bundler.settings[:retry] # How many retries for the API call
+ 
+-    def initialize(remote)
++    def initialize(remote, tls_policy: nil, tls_results: nil)
+       @cis = nil
+       @remote = remote
++      @tls_policy = tls_policy
++      @tls_results = tls_results
+ 
+       Socket.do_not_reverse_lookup = true
+       connection # set up the connection pools eagerly so SSL support is checked upfront
+@@ -260,7 +262,8 @@ def release_resolution_memory!
+     def gem_remote_fetcher
+       @gem_remote_fetcher ||= begin
+         require_relative "fetcher/gem_remote_fetcher"
+-        fetcher = GemRemoteFetcher.new Gem.configuration[:http_proxy]
++        fetcher = GemRemoteFetcher.new Gem.configuration[:http_proxy], nil, {},
++                                       tls_policy: @tls_policy, tls_results: @tls_results
+         fetcher.headers["User-Agent"] = user_agent
+         fetcher.headers["X-Gemfile-Source"] = @remote.original_uri.to_s if @remote.original_uri
+         fetcher
+@@ -311,7 +314,8 @@ def connection
+           end
+         end
+ 
+-        con = ConnectionPools.new(size: Bundler.settings.processor_count, timeout: Fetcher.api_timeout)
++        con = ConnectionPools.new(size: Bundler.settings.processor_count, timeout: Fetcher.api_timeout,
++                                  tls_policy: @tls_policy, tls_results: @tls_results)
+         con.override_headers["User-Agent"] = user_agent
+         con.override_headers["X-Gemfile-Source"] = @remote.original_uri.to_s if @remote.original_uri
+         con
+diff --git a/lib/bundler/fetcher/connection_pools.rb b/lib/bundler/fetcher/connection_pools.rb
+index 09514b6..9787519 100644
+--- a/lib/bundler/fetcher/connection_pools.rb
++++ b/lib/bundler/fetcher/connection_pools.rb
+@@ -33,9 +33,16 @@ def checkin(connection)
+         end
+       end
+ 
+-      attr_reader :override_headers, :cert_files
+-
+-      def initialize(size:, timeout:)
++      attr_reader :override_headers, :cert_files, :tls_policy, :tls_results
++
++      # +tls_policy+ is an optional Gem::TLSPolicy checked on every TLS
++      # connection of these pools; results are appended to +tls_results+.
++      def initialize(size:, timeout:, tls_policy: nil, tls_results: nil)
++        if tls_policy
++          Gem::TLSPolicy.validate_arguments(tls_policy, tls_results)
++          @tls_policy = tls_policy
++          @tls_results = tls_results || Gem::TLSPolicy::Results.new
++        end
+         @size = size
+         @timeout = timeout
+         @override_headers = {}
+@@ -54,7 +61,7 @@ def request(uri, headers = nil)
+       end
+ 
+       def pool_for(uri)
+-        key = [uri.scheme, uri.hostname, uri.port]
++        key = [uri.scheme, uri.hostname, uri.port, @tls_policy]
+         @pool_mutex.synchronize do
+           @pools[key] ||= Pool.new(self, uri, proxy_for(uri), @size)
+         end
+@@ -90,7 +97,10 @@ def build_connection(uri, proxy_uri) # :nodoc:
+         end
+ 
+         connection = Gem::Request::ConnectionPools.client.new(*args)
+-        configure_ssl(connection) if uri.scheme == "https"
++        if uri.scheme == "https"
++          configure_ssl(connection)
++          Gem::TLSPolicy::Connection.attach(connection, @tls_policy, @tls_results) if @tls_policy
++        end
+         connection.open_timeout = @timeout
+         connection.read_timeout = @timeout
+         # Stale connections are already resent by Gem::Request#perform_request,
+diff --git a/lib/bundler/fetcher/gem_remote_fetcher.rb b/lib/bundler/fetcher/gem_remote_fetcher.rb
+index d53a7ea..5180ec2 100644
+--- a/lib/bundler/fetcher/gem_remote_fetcher.rb
++++ b/lib/bundler/fetcher/gem_remote_fetcher.rb
+@@ -5,7 +5,7 @@
+ module Bundler
+   class Fetcher
+     class GemRemoteFetcher < Gem::RemoteFetcher
+-      def initialize(*)
++      def initialize(*, **)
+         super
+ 
+         @pool_size = Bundler.settings.installation_parallelization
+diff --git a/lib/rubygems/remote_fetcher.rb b/lib/rubygems/remote_fetcher.rb
+index 990070a..8dc1132 100644
+--- a/lib/rubygems/remote_fetcher.rb
++++ b/lib/rubygems/remote_fetcher.rb
+@@ -62,6 +62,8 @@ def self.fetcher
+ 
+   attr_accessor :headers
+ 
++  attr_reader :tls_policy, :tls_results
++
+   ##
+   # Initialize a remote fetcher using the source URI and possible proxy
+   # information.
+@@ -75,8 +77,11 @@ def self.fetcher
+   #
+   # +headers+: A set of additional HTTP headers to be sent to the server when
+   #            fetching the gem.
++  #
++  # +tls_policy+: an optional Gem::TLSPolicy checked on every TLS connection
++  #               this fetcher opens. Results are appended to +tls_results+.
+ 
+-  def initialize(proxy = nil, dns = nil, headers = {})
++  def initialize(proxy = nil, dns = nil, headers = {}, tls_policy: nil, tls_results: nil)
+     require_relative "core_ext/tcpsocket_init" if Gem.configuration.ipv4_fallback_enabled
+     require_relative "vendored_net_http"
+     require_relative "vendor/uri/lib/uri"
+@@ -90,6 +95,12 @@ def initialize(proxy = nil, dns = nil, headers = {})
+     @cert_files = Gem::Request.get_cert_files
+ 
+     @headers = headers
++
++    if tls_policy
++      Gem::TLSPolicy.validate_arguments(tls_policy, tls_results)
++      @tls_policy  = tls_policy
++      @tls_results = tls_results || Gem::TLSPolicy::Results.new
++    end
+   end
+ 
+   ##
+@@ -408,7 +419,8 @@ def proxy_for(proxy, uri)
+ 
+   def pools_for(proxy)
+     @pool_lock.synchronize do
+-      @pools[proxy] ||= Gem::Request::ConnectionPools.new proxy, @cert_files, @pool_size
++      @pools[proxy] ||= Gem::Request::ConnectionPools.new proxy, @cert_files, @pool_size,
++                                                          tls_policy: @tls_policy, tls_results: @tls_results
+     end
+   end
+ end
+diff --git a/lib/rubygems/request/connection_pools.rb b/lib/rubygems/request/connection_pools.rb
+index 7e3af39..4fd7ad6 100644
+--- a/lib/rubygems/request/connection_pools.rb
++++ b/lib/rubygems/request/connection_pools.rb
+@@ -7,7 +7,10 @@ class << self
+     attr_accessor :client
+   end
+ 
+-  def initialize(proxy_uri, cert_files, pool_size = 1)
++  def initialize(proxy_uri, cert_files, pool_size = 1, tls_policy: nil, tls_results: nil)
++    Gem::TLSPolicy.validate_arguments(tls_policy, tls_results) if tls_policy
++    @tls_policy  = tls_policy
++    @tls_results = tls_results
+     @proxy_uri  = proxy_uri
+     @cert_files = cert_files
+     @pools      = {}
+@@ -17,11 +20,11 @@ def initialize(proxy_uri, cert_files, pool_size = 1)
+ 
+   def pool_for(uri)
+     http_args = net_http_args(uri, @proxy_uri)
+-    key       = http_args + [https?(uri)]
++    key       = http_args + [https?(uri), @tls_policy]
+     @pool_mutex.synchronize do
+       @pools[key] ||=
+         if https? uri
+-          Gem::Request::HTTPSPool.new(http_args, @cert_files, @proxy_uri, @pool_size)
++          Gem::Request::HTTPSPool.new(http_args, @cert_files, @proxy_uri, @pool_size, @tls_policy, @tls_results)
+         else
+           Gem::Request::HTTPPool.new(http_args, @cert_files, @proxy_uri, @pool_size)
+         end
+diff --git a/lib/rubygems/request/http_pool.rb b/lib/rubygems/request/http_pool.rb
+index 468502c..64c760e 100644
+--- a/lib/rubygems/request/http_pool.rb
++++ b/lib/rubygems/request/http_pool.rb
+@@ -9,7 +9,9 @@
+ class Gem::Request::HTTPPool # :nodoc:
+   attr_reader :cert_files, :proxy_uri
+ 
+-  def initialize(http_args, cert_files, proxy_uri, pool_size)
++  def initialize(http_args, cert_files, proxy_uri, pool_size, tls_policy = nil, tls_results = nil)
++    @tls_policy  = tls_policy
++    @tls_results = tls_results
+     @http_args  = http_args
+     @cert_files = cert_files
+     @proxy_uri  = proxy_uri
+diff --git a/lib/rubygems/request/https_pool.rb b/lib/rubygems/request/https_pool.rb
+index cb1d4b5..27e8377 100644
+--- a/lib/rubygems/request/https_pool.rb
++++ b/lib/rubygems/request/https_pool.rb
+@@ -5,6 +5,7 @@ class Gem::Request::HTTPSPool < Gem::Request::HTTPPool # :nodoc:
+ 
+   def setup_connection(connection)
+     Gem::Request.configure_connection_for_https(connection, @cert_files)
++    Gem::TLSPolicy::Connection.attach(connection, @tls_policy, @tls_results) if @tls_policy
+     super
+   end
+ end
+diff --git a/lib/rubygems/tls_policy.rb b/lib/rubygems/tls_policy.rb
+new file mode 100644
+index 0000000..f4b3783
+--- /dev/null
++++ b/lib/rubygems/tls_policy.rb
+@@ -0,0 +1,312 @@
++# frozen_string_literal: true
++
++##
++# An immutable, data-only set of extra restrictions for TLS connections made
++# by RubyGems and Bundler. It is checked after the usual certificate and
++# host name verification and before the first request on the connection.
++#
++# Nothing here loads this file: a caller that wants a policy requires it,
++# builds one from JSON-like data and passes it to Gem::RemoteFetcher.new or
++# Bundler::Fetcher::ConnectionPools.new. There are no defaults, no algorithm
++# names and no callbacks.
++
++class Gem::TLSPolicy
++  VERSION = 1
++
++  ACTIONS = %w[reject report].freeze
++  SCOPES = %w[leaf chain_any chain_all].freeze
++  RULES = {
++    "key_exchange" => { "allowed_groups" => :strings, "on_mismatch" => ACTIONS, "on_unavailable" => ACTIONS },
++    "certificate_signature" => { "allowed_algorithms" => :strings, "scope" => SCOPES,
++                                 "on_mismatch" => ACTIONS, "on_unavailable" => ACTIONS },
++  }.freeze
++
++  ##
++  # Raised when policy data is not exactly what version 1 defines.
++
++  class InvalidError < ArgumentError; end
++
++  ##
++  # Raised by a connection whose policy rejected the handshake. It is not a
++  # Gem::RemoteFetcher::FetchError or an OpenSSL error, so it is not retried
++  # and does not make a caller fall back to another endpoint.
++
++  class ViolationError < Gem::Exception
++    attr_reader :result
++
++    def initialize(result)
++      @result = result
++      c = result["connection"]
++      reasons = result["checks"].select {|check| check["action"] == "reject" }.map {|check| check["reason"] }
++      super("TLS policy rejected the connection to #{c["host"]}:#{c["port"]}: #{reasons.join("; ")}")
++    end
++  end
++
++  ##
++  # A thread-safe list of results, one per handshake. It is plain storage:
++  # the caller reads it when it wants to, nothing is called back.
++
++  class Results
++    attr_reader :dropped
++
++    def initialize(limit = 1000)
++      @limit = limit
++      @list = []
++      @dropped = 0
++      @lock = Thread::Mutex.new
++    end
++
++    def record(result) # :nodoc:
++      @lock.synchronize do
++        if @list.size >= @limit
++          @list.shift
++          @dropped += 1
++        end
++        @list << result
++      end
++      self
++    end
++
++    ##
++    # A snapshot of the frozen result hashes, oldest first.
++
++    def to_a
++      @lock.synchronize { @list.dup }
++    end
++
++    def size
++      @lock.synchronize { @list.size }
++    end
++  end
++
++  ##
++  # Mixed into one Gem::Net::HTTP object. The connection owns its policy, so
++  # every handshake of that object is checked, including reconnects made by
++  # Gem::Request#reset and inside Gem::Net::HTTP#request.
++
++  module Connection
++    def self.attach(connection, policy, results)
++      unless connection.respond_to?(:on_connect, true)
++        raise Gem::Exception, "#{connection.class} has no on_connect hook, so the TLS policy cannot be enforced"
++      end
++      connection.instance_variable_set(:@tls_policy, policy)
++      connection.instance_variable_set(:@tls_results, results)
++      connection.extend(self)
++    end
++
++    attr_reader :tls_policy
++
++    private
++
++    # Gem::Net::HTTP#connect calls this once the socket is ready and closes
++    # the socket if it raises.
++    def on_connect
++      super
++      return unless use_ssl?
++
++      result = @tls_policy.check(@socket.io, host: address, port: port)
++      @tls_results&.record(result)
++      raise ViolationError.new(result) if result["decision"] == "reject"
++    end
++  end
++
++  ##
++  # Checks +policy+ argument of the client constructors: only nil or an
++  # instance of this class is accepted, never a Hash or a look-alike.
++
++  def self.validate_arguments(policy, results) # :nodoc:
++    raise ArgumentError, "tls_policy must be a Gem::TLSPolicy" unless policy.instance_of?(self)
++    return if results.nil? || results.instance_of?(Results)
++    raise ArgumentError, "tls_results must be a Gem::TLSPolicy::Results"
++  end
++
++  ##
++  # +data+ is the parsed JSON policy: a Hash with String keys. It is copied
++  # and frozen. Anything unknown raises InvalidError.
++
++  def initialize(data)
++    @data = self.class.send(:validated, data)
++    freeze
++  end
++
++  def to_h
++    @data
++  end
++
++  def ==(other)
++    other.instance_of?(self.class) && other.to_h == @data
++  end
++  alias_method :eql?, :==
++
++  def hash
++    @data.hash
++  end
++
++  ##
++  # Observes +socket+ (an OpenSSL::SSL::SSLSocket whose handshake and
++  # identity checks have succeeded) and returns the frozen result Hash.
++  # It does not raise: a failed observation becomes an "error" check.
++
++  def check(socket, host:, port:)
++    evaluate(self.class.observe(socket), self.class.describe(socket, host, port))
++  end
++
++  ##
++  # Applies the rules to +observed+, { "group" => String or nil,
++  # "chain_signature_oids" => Array or nil }, optionally with "errors" and
++  # "notes" keyed by rule name.
++
++  def evaluate(observed, connection = {})
++    checks = RULES.keys.filter_map do |rule|
++      next unless (config = @data[rule])
++      begin
++        send(:"check_#{rule}", config, observed)
++      rescue StandardError => e
++        check_entry(rule, "error", [], config, "#{e.class}: #{e.message}")
++      end
++    end
++    decision = checks.any? {|check| check["action"] == "reject" } ? "reject" : "allow"
++    self.class.send(:deep_freeze, "version" => VERSION, "connection" => connection,
++                                  "decision" => decision, "checks" => checks)
++  end
++
++  def self.observe(socket)
++    observed = { "group" => nil, "chain_signature_oids" => nil, "errors" => {}, "notes" => {} }
++    begin
++      if socket.respond_to?(:group)
++        observed["group"] = socket.group
++      else
++        observed["notes"]["key_exchange"] = "this TLS library does not report the negotiated group"
++      end
++    rescue StandardError => e
++      observed["errors"]["key_exchange"] = "#{e.class}: #{e.message}"
++    end
++    begin
++      observed["chain_signature_oids"] = socket.peer_cert_chain&.map {|cert| signature_oid(cert) }
++    rescue StandardError => e
++      observed["errors"]["certificate_signature"] = "#{e.class}: #{e.message}"
++    end
++    observed
++  end
++
++  def self.describe(socket, host, port)
++    cipher = socket.cipher
++    { "host" => host, "port" => port, "tls_version" => socket.ssl_version,
++      "cipher" => cipher && cipher[0], "resumed" => socket.session_reused? ? true : false }
++  rescue StandardError
++    { "host" => host, "port" => port, "tls_version" => nil, "cipher" => nil, "resumed" => nil }
++  end
++
++  # The outer signatureAlgorithm of the certificate, as a dotted OID.
++  def self.signature_oid(cert)
++    OpenSSL::ASN1.decode(cert.to_der).value[1].value[0].oid
++  end
++
++  private
++
++  def check_key_exchange(config, observed)
++    rule = "key_exchange"
++    if (error = observed.dig("errors", rule))
++      return check_entry(rule, "error", [], config, error)
++    end
++    group = observed["group"]
++    if group.nil? || group.empty?
++      return check_entry(rule, "unavailable", [], config,
++                         observed.dig("notes", rule) || "no negotiated group was reported")
++    end
++    if config["allowed_groups"].any? {|allowed| allowed.casecmp?(group) }
++      check_entry(rule, "match", [group], config, "#{group} is in allowed_groups")
++    else
++      check_entry(rule, "mismatch", [group], config, "#{group} is not in allowed_groups")
++    end
++  end
++
++  def check_certificate_signature(config, observed)
++    rule = "certificate_signature"
++    if (error = observed.dig("errors", rule))
++      return check_entry(rule, "error", [], config, error)
++    end
++    oids = observed["chain_signature_oids"]
++    if oids.nil? || oids.empty?
++      return check_entry(rule, "unavailable", [], config, "the peer certificate chain was not reported")
++    end
++    allowed = config["allowed_algorithms"].flat_map {|name| [name, oid_for(name)] }.compact
++    scope = config["scope"]
++    selected = scope == "leaf" ? oids.first(1) : oids
++    ok = scope == "chain_any" ? selected.any? {|oid| allowed.include?(oid) } : selected.all? {|oid| allowed.include?(oid) }
++    if ok
++      check_entry(rule, "match", oids, config, "#{scope}: allowed signature algorithm")
++    else
++      bad = selected.reject {|oid| allowed.include?(oid) }.uniq
++      check_entry(rule, "mismatch", oids, config, "#{scope}: #{bad.join(", ")} is not in allowed_algorithms")
++    end
++  end
++
++  # Names are resolved by the TLS library and differ by engine; OIDs do not.
++  def oid_for(name)
++    return unless defined?(OpenSSL::ASN1::ObjectId)
++    OpenSSL::ASN1::ObjectId.new(name).oid
++  rescue StandardError
++    nil
++  end
++
++  def check_entry(rule, status, observed, config, reason)
++    action = case status
++             when "match" then "allow"
++             when "mismatch" then config["on_mismatch"]
++             when "unavailable" then config["on_unavailable"]
++             else "reject"
++    end
++    { "rule" => rule, "status" => status, "observed" => observed, "action" => action, "reason" => reason }
++  end
++
++  class << self
++    private
++
++    def validated(data)
++      invalid "policy must be a Hash" unless data.instance_of?(Hash)
++      invalid "unsupported version #{data["version"].inspect}" unless data["version"].equal?(VERSION)
++      unknown = data.keys - ["version", *RULES.keys]
++      invalid "unknown key #{unknown.first.inspect}" unless unknown.empty?
++
++      copy = { "version" => VERSION }
++      RULES.each do |rule, fields|
++        next unless data.key?(rule)
++        copy[rule] = validated_rule(rule, data[rule], fields)
++      end
++      deep_freeze(copy)
++    end
++
++    def validated_rule(rule, value, fields)
++      invalid "#{rule} must be a Hash" unless value.instance_of?(Hash)
++      unknown = value.keys - fields.keys
++      invalid "unknown key #{unknown.first.inspect} in #{rule}" unless unknown.empty?
++
++      fields.to_h do |field, type|
++        invalid "#{rule} needs #{field}" unless value.key?(field)
++        item = value[field]
++        if type == :strings
++          unless item.instance_of?(Array) && !item.empty? && item.all? {|s| s.instance_of?(String) && !s.empty? }
++            invalid "#{rule}.#{field} must be a non-empty list of strings"
++          end
++          [field, item.map(&:dup)]
++        else
++          invalid "#{rule}.#{field} must be one of #{type.join(", ")}" unless type.include?(item)
++          [field, item.dup]
++        end
++      end
++    end
++
++    def invalid(message)
++      raise InvalidError, message
++    end
++
++    def deep_freeze(value)
++      case value
++      when Hash then value.each {|k, v| deep_freeze(k) && deep_freeze(v) }
++      when Array then value.each {|v| deep_freeze(v) }
++      end
++      value.freeze
++    end
++  end
++end
