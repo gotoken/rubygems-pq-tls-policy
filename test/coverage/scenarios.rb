@@ -12,6 +12,7 @@ require "tmpdir"
 require_relative "certs"
 require_relative "compare"
 require_relative "repo"
+require_relative "timeline"
 
 module CoverageScenarios
   COMPLIANT = "X25519MLKEM768"
@@ -40,15 +41,19 @@ module CoverageScenarios
 
   # succeeded: receives exit statuses and client output.
   # cert: the scenario is about certificate signatures: :required or :observe.
-  Scenario = Struct.new(:name, :variants, :listeners, :noncompliant, :succeeded, :cert, :run, keyword_init: true)
+  # offline: no connection may be made. reuse: connections must be reused.
+  # unrelated: listeners for the application's own traffic. secret: a password
+  # that must not show up in any output.
+  Scenario = Struct.new(:name, :variants, :listeners, :noncompliant, :succeeded, :cert, :offline, :reuse,
+    :unrelated, :secret, :run, keyword_init: true)
   EXIT_ZERO = ->(statuses, _output) { statuses.all?(&:zero?) }
   # `bundle outdated` exits 1 when it finds something.
   OUTDATED = ->(statuses, output) { statuses == [1] && output.match?(/pqfix_multi\s+1\.0\.0\s+2\.0\.0/) }
 
   def self.define(name, noncompliant: ["gems.test"], variants: %w[compliant noncompliant], listeners: {},
-    succeeded: EXIT_ZERO, cert: nil, &run)
+    succeeded: EXIT_ZERO, **traits, &run)
     (@scenarios ||= {})[name] = Scenario.new(name: name, variants: variants, listeners: listeners,
-      noncompliant: noncompliant, succeeded: succeeded, cert: cert, run: run)
+      noncompliant: noncompliant, succeeded: succeeded, run: run, **traits)
   end
 
   class << self
@@ -57,7 +62,7 @@ module CoverageScenarios
 
   # One run of one scenario: its directory, environment and command results.
   class Context
-    attr_reader :dir, :app, :env, :repo, :output, :statuses, :options
+    attr_reader :dir, :app, :env, :repo, :output, :statuses, :options, :report_times, :started
 
     def initialize(dir, repo, env, options)
       @dir = dir
@@ -67,6 +72,7 @@ module CoverageScenarios
       @app = "#{dir}/app"
       @output = "#{dir}/client.log"
       @statuses = []
+      @report_times = []
       FileUtils.mkdir_p(@app)
       File.write(@output, "")
     end
@@ -99,18 +105,38 @@ module CoverageScenarios
       command(options[:gem_entry], args)
     end
 
+    def ruby_script(source)
+      File.write("#{app}/app.rb", source)
+      command(options[:ruby_entry], ["app.rb"])
+    end
+
     def command(entry, args)
       argv = Shellwords.split(entry) + args
       File.write(output, "$ #{argv.join(' ')}\n", mode: "a")
-      pid = spawn(env, *argv, chdir: app, unsetenv_others: true, pgroup: true,
-        out: [output, "a"], err: [:child, :out])
+      @started ||= Process.clock_gettime(Process::CLOCK_REALTIME)
+      reader, writer = IO.pipe
+      pid = spawn(env, *argv, chdir: app, unsetenv_others: true, pgroup: true, out: writer, err: writer)
+      writer.close
+      copier = Thread.new { copy(reader) }
       @statuses << wait(pid)
+      copier.join(5) || copier.kill
+      reader.close
     rescue SystemCallError => e
       File.write(output, "#{e.class}: #{e.message}\n", mode: "a")
       @statuses << 127
     end
 
     private
+
+    def copy(reader)
+      File.open(output, "a") do |log|
+        log.sync = true
+        while (line = reader.gets)
+          report_times << Process.clock_gettime(Process::CLOCK_REALTIME) if line.include?("[rubygems:tls] host=")
+          log.write(line)
+        end
+      end
+    end
 
     def wait(pid)
       deadline = Time.now + options[:timeout]
@@ -244,6 +270,8 @@ module CoverageScenarios
     end
   end
 
+  require_relative "embedded"
+
   def self.main(argv)
     options = parse(argv)
     names = argv.empty? || argv == ["all"] ? scenarios.keys : argv
@@ -274,12 +302,14 @@ module CoverageScenarios
   end
 
   def self.parse(argv)
-    options = { entry: "bundle", gem_entry: "gem", variants: %w[compliant noncompliant], policy: "enforce",
+    options = { entry: "bundle", gem_entry: "gem", ruby_entry: "ruby", timeline: false, variants: %w[compliant noncompliant], policy: "enforce",
       cert: "EC", timeout: 90, preload: nil, policy_gem: nil, work: nil, verbose: false }
     OptionParser.new do |o|
       o.banner = "usage: test/coverage/run [options] [SCENARIO...|all]"
       o.on("--entry CMD", "replaces `bundle`") { |v| options[:entry] = v }
       o.on("--gem-entry CMD", "replaces `gem`") { |v| options[:gem_entry] = v }
+      o.on("--ruby-entry CMD", "replaces `ruby` in embedded scenarios") { |v| options[:ruby_entry] = v }
+      o.on("--timeline", "preload probe.rb and add an event timeline") { options[:timeline] = true }
       o.on("--preload FILE", "add -rFILE to the client's RUBYOPT") { |v| options[:preload] = File.expand_path(v) }
       o.on("--policy-gem FILE", "install this .gem into the client's GEM_HOME") { |v| options[:policy_gem] = File.expand_path(v) }
       o.on("--variant NAME", "compliant or noncompliant (default: both)") { |v| options[:variants] = [v] }
@@ -361,7 +391,12 @@ module CoverageScenarios
     env.merge!(MODES.fetch(options[:policy]))
     env[CERT_ENV] = "pq_#{scenario.cert}" if scenario.cert
     env[CERT_TRACE_ENV] = "1" if scenario.cert
-    env["RUBYOPT"] = "-r#{options[:preload]}" if options[:preload]
+    preloads = [options[:preload]]
+    if options[:timeline]
+      env["COVERAGE_PROBE"] = "#{dir}/probe.log"
+      preloads.unshift("#{__dir__}/probe.rb")
+    end
+    env["RUBYOPT"] = preloads.compact.map { |file| "-r#{file}" }.join(" ") if preloads.any?
     env
   end
 
@@ -380,7 +415,7 @@ module CoverageScenarios
     forbidden = enforce ? { forbidden_listeners: noncompliant } : {}
     forbidden[:allowed_groups] = [COMPLIANT] if enforce
     comparison = CoverageCompare.compare(server_log, output,
-      kind: mode == "trace-cert" ? :cert : :group, **forbidden)
+      kind: mode == "trace-cert" ? :cert : :group, unrelated_listeners: scenario.unrelated || [], **forbidden)
     succeeded = scenario.succeeded.call(context.statuses, output)
     checks = {}
     checks["compare"] = comparison["ok"] unless mode == "none"
@@ -405,7 +440,8 @@ module CoverageScenarios
       checks["succeeded"] = succeeded
     end
     checks["silent"] = !output.include?("[rubygems:tls]") if mode == "none"
-    if comparison["handshakes"].zero? && comparison["failed_handshakes"].zero? && outcome != "refused"
+    traits_checks(scenario, variant, server_log, output, context, comparison, checks)
+    if !scenario.offline && comparison["handshakes"].zero? && comparison["failed_handshakes"].zero? && outcome != "refused"
       checks["server_contacted"] = false
     end
     pass = checks.values.all?
@@ -413,8 +449,38 @@ module CoverageScenarios
       warn output.lines.last(30).join
       warn CoverageCompare.summary(comparison)
     end
-    { "scenario" => scenario.name, "variant" => variant, "policy" => mode, "pass" => pass, "outcome" => outcome,
-      "exit_statuses" => context.statuses, "checks" => checks, "compare" => comparison }
+    result = { "scenario" => scenario.name, "variant" => variant, "policy" => mode, "pass" => pass,
+      "outcome" => outcome, "exit_statuses" => context.statuses, "checks" => checks, "compare" => comparison }
+    if options[:timeline]
+      result["timeline"] = CoverageTimeline.build(context.started, "#{context.dir}/probe.log", log,
+        context.report_times)
+    end
+    result
+  end
+
+  def self.traits_checks(scenario, variant, server_log, output, context, comparison, checks)
+    if scenario.offline
+      checks["no_connection"] = !server_log.include?('"accept"')
+    end
+    if scenario.reuse && variant == "compliant"
+      checks["connection_reused"] = comparison["requests_per_handshake"].any? { |n| n > 1 }
+    end
+    if scenario.unrelated
+      expected = 2
+      checks["application_traffic"] = output.scan("application traffic ok").size == expected &&
+        scenario.unrelated.all? { |name| server_log.include?("\"listener\":\"#{name}\",\"method\"") }
+    end
+    checks["secret_absent"] = leaks(context.dir, scenario.secret).empty? if scenario.secret
+  end
+
+  # Files other than the Gemfile and lockfile, which hold the source URL by
+  # construction.
+  def self.leaks(dir, secret)
+    Dir.glob("#{dir}/**/*", File::FNM_DOTMATCH).select do |file|
+      next false if !File.file?(file) || File.basename(file).match?(/\AGemfile(\.lock)?\z|\Aserver\.json\z/)
+
+      File.binread(file).include?(secret.b)
+    end
   end
 
   def self.table_line(result)

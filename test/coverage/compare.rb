@@ -17,8 +17,12 @@ module CoverageCompare
   # with that peer port, in log order when a port is reused; reports without it
   # are matched by counts. Requests must not reach a forbidden listener or a
   # connection whose group is outside allowed_groups.
-  def self.compare(server_log, client_output, kind: :group, forbidden_listeners: [], allowed_groups: [])
+  # Handshakes on unrelated listeners need no report; a report naming one of
+  # them is unmatched.
+  def self.compare(server_log, client_output, kind: :group, forbidden_listeners: [], allowed_groups: [],
+    unrelated_listeners: [])
     events = server_log.each_line.map { |line| JSON.parse(line) }
+    events.reject! { |e| unrelated_listeners.include?(e["listener"]) }
     ports = events.select { |e| e["event"] == "accept" }.to_h { |e| [e["conn"], e["peer_port"]] }
     handshakes = events.select { |e| e["event"] == "handshake" && !e["failure"] }
     reports = parse(client_output, kind)
@@ -46,6 +50,7 @@ module CoverageCompare
       "failed_handshakes" => events.count { |e| e["event"] == "handshake" && e["failure"] },
       "reports" => reports.size,
       "requests" => requests.size,
+      "requests_per_handshake" => handshakes.map { |h| requests.count { |r| r["conn"] == h["conn"] } },
       "unreported_handshakes" => unreported.map { |h| h.slice("conn", "listener", "sni", "group").merge("peer_port" => ports[h["conn"]]) },
       "unmatched_reports" => unmatched,
       "forbidden_requests" => forbidden.map { |r| r.slice("conn", "listener", "method", "path") }

@@ -18,7 +18,9 @@ Build the gem for `--policy-gem` with
 
 ## Options
 
-`--entry CMD` replaces `bundle`, `--gem-entry CMD` replaces `gem`, `--preload FILE`
+`--entry CMD` replaces `bundle`, `--gem-entry CMD` replaces `gem`,
+`--ruby-entry CMD` replaces `ruby` in embedded scenarios, `--timeline` adds an
+event timeline, `--preload FILE`
 adds it to `RUBYOPT`, `--policy-gem FILE` installs the gem into the cold
 `GEM_HOME` (its executables are on `PATH`), `--variant`, `--policy`,
 `--cert ML-DSA-44`, `--timeout`, `--work DIR` (keeps logs) and `--verbose`.
@@ -51,6 +53,30 @@ certificate, the noncompliant one an EC certificate.
 - `old-bundler-*`: either covered as above, or refused with a message and no
   unreported handshake.
 
+## Embedded and control scenarios
+
+| scenario | what it checks |
+|---|---|
+| `inline` | `bundler/inline` |
+| `setup-auto-install`, `setup-without-auto-install` | `require "bundler/setup"`; without auto-install nothing is fetched |
+| `exec-auto-install` | `bundle exec` installing on demand |
+| `remote-fetcher` | `Gem::RemoteFetcher` used by an application |
+| `connection-reuse` | several requests on one connection, one report |
+| `unrelated-traffic` | the application's own `::Net::HTTP` and OpenSSL connections to classic servers are neither reported nor blocked |
+| `auth-source-credentials`, `auth-401` | credentials in the source URL; the password appears in no output or log |
+
+`requests_per_handshake` in a result tells handshakes apart from requests on a
+reused connection.
+
+## Timeline
+
+`--timeline` preloads `probe.rb` in front of the client and adds a `timeline`
+array: process starts, policy selected, first connect, first connection and
+handshake seen by the server, decision, first report, first origin request and
+execs, in milliseconds from the first client command. The probe uses
+`TracePoint`, so do not use these runs for performance measurements. A report's
+time is when the runner read the line, which can be later than the event.
+
 A failure can be a real gap in the policy, not a broken scenario.
 
 A trace line with `local_port=N` is matched to the server's accept with that
@@ -73,7 +99,14 @@ counts; the result's `matching` field says which was used.
 
 - Without `local_port` in the trace, connections to one host are
   interchangeable: a missing and a duplicate report cancel out.
-- `require_auth` is implemented in the server and used by no scenario.
-- Certificate chain scopes other than `leaf`, proxies, mirrors, HTTP sources, git sources and
-  `inline` are not covered.
-- A dropped connection is only tried on the first request of a run.
+Not tested at all:
+
+- certificate signature scopes other than `leaf`
+- HTTP and HTTPS proxies, mirrors, client certificates, custom CA settings
+- HTTP sources, git sources, Bundler plugins, multiple sources in one Gemfile
+- `gem fetch`, `gem update`, `gem update --system`, `gem yank`, `gem owner`,
+  `gem signin`, `bundle add`, `bundle cache`, `bundle plugin install`
+- resumed TLS sessions, IPv6, HTTP keep-alive timeouts
+- redirects or retries of pushes
+- a dropped connection other than the first request of a run
+- embedded use through the launcher or binstub, which only replace `bundle`
