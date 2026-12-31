@@ -14,7 +14,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DOCKER="${DOCKER:-docker}"
 SERVER_IMAGE="${PROBE_SERVER_IMAGE:-ruby:4.1.0-trixie}"
-IMAGES="${PROBE_IMAGES:-ruby:4.1.0-trixie ruby:4.1.0-bookworm ruby:4.0.10-trixie jruby:10.1.3.1-jdk25 jruby:10.1.3.1-jdk21 ghcr.io/truffleruby/truffleruby:latest}"
+IMAGES="${PROBE_IMAGES:-ruby:4.1.0-trixie ruby:4.1.0-bookworm ruby:4.0.10-trixie jruby:10.1.3.1-jdk25 jruby:10.1.3.1-jdk21 ghcr.io/truffleruby/truffleruby:40.1.1}"
 PROFILES="${PROBE_PROFILES:-pq classic mldsa}"
 PORT="${PROBE_PORT:-9120}"
 OUT="${PROBE_OUT:-$(mktemp -d)}"
