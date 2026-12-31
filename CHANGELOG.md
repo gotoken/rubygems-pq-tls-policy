@@ -10,7 +10,7 @@ This gem is now described as experimental: a tool for research and evaluation, n
 
 - Refuse `chain_any` and `chain_all` with `RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_POLICY=pq_required`. Ruby exposes the certificates the server sent, not the chain that was verified, so the server could influence the result. Use `leaf`. Both scopes still work with `pq_observe`.
 - Reject a connection under a required policy unless certificate and host name verification are on and succeeded.
-- Refuse plain `http://` gem servers, including mirrors, under a required policy. Without one, warn once per host.
+- Refuse plain `http://` gem servers, including mirrors, under a required policy. When only observing or tracing, warn once per host; with no variables set nothing is printed.
 - Refuse a Bundler newer than 4.1.4, the newest version tested, under a required policy. `RUBYGEMS_GEM_SERVER_TLS_ALLOW_UNTESTED_BUNDLER` allows one exact version, unsupported.
 - Check Bundler's metadata requests as well as downloads, so connections that were unchecked before can now be rejected.
 - Judge `leaf` by the certificate of the server itself, and list only that one in its trace line.
