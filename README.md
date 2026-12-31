@@ -52,6 +52,8 @@ The intended scope is RubyGems HTTPS communication with configured gem servers a
 The hook is installed on `Gem::Net::HTTP`, the private copy of net-http that RubyGems 3.5 and newer ships for itself and Bundler. It is not installed on `OpenSSL::SSL::SSLSocket` or the general `Net::HTTP`, so application connections are not affected.
 On older RubyGems, which has no private copy, only connections from RubyGems' own HTTPS pool are checked.
 
+Plain `http://` connections are not TLS and are not checked; `pq-bundle` and the binstub warn about them once per host.
+
 Bundler needs [preloading](#using-with-bundler) for its metadata requests to be checked, and Bundler 2.4 and older is not fully covered.
 See [HTTPS connection paths](docs/https-connection-paths.md) for the full list of connections.
 
