@@ -26,7 +26,9 @@ class PoCTLSServer
       ctx.cert = chain.leaf
       ctx.key = chain.leaf_key
       ctx.extra_chain_cert = extra_chain || [chain.intermediate]
-      ctx.groups = group_list if group_list
+      # Where the server cannot restrict groups, the client cannot observe
+      # them either, and the tests expect "unavailable" there.
+      ctx.groups = group_list if group_list && ctx.respond_to?(:groups=)
       ctx.min_version = min_version if min_version
       ctx.max_version = max_version if max_version
       ctx.session_id_context = "poc"

@@ -33,7 +33,7 @@ class PoCConnectProxy
     client.write("HTTP/1.1 200 Connection established\r\n\r\n")
     [[client, upstream], [upstream, client]].map do |from, to|
       Thread.new do
-        IO.copy_stream(from, to)
+        loop { to.write(from.readpartial(16_384)) }
       rescue StandardError
         nil
       ensure
