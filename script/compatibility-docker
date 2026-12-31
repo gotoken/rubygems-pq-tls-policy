@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks each runtime against a fixed expectation:
-#   PQC available            -> ruby trixie
+#   PQC available            -> ruby trixie, TruffleRuby
 #   classic only             -> ruby bookworm (and script/classic-client-integration)
 #   observation API missing  -> JRuby
 # COMPAT_ONLY=name[,name] runs a subset: trixie, bookworm, jruby, truffleruby.
@@ -8,12 +8,6 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ONLY="${COMPAT_ONLY:-trixie,bookworm,jruby,truffleruby}"
-
-# Unverified: the TruffleRuby image has not been run yet. These assume that its
-# openssl library has no SSLSocket#group and that certificates can be inspected.
-TRUFFLERUBY_KEX_EXPECT="unsupported"
-TRUFFLERUBY_KEX_MESSAGE="SSLSocket#group is unavailable"
-TRUFFLERUBY_CERT_EXPECT="installed"
 
 # run_policy IMAGE ENV_ASSIGNMENT EXPECT [MESSAGE]
 run_policy() {
@@ -102,7 +96,7 @@ probe bookworm "${UNSUPPORTED_RUBY_DOCKER_IMAGE:-ruby:4.1.0-bookworm}" \
 probe jruby "${JRUBY_DOCKER_IMAGE:-jruby:10.1.3.1-jdk25}" \
   unsupported "SSLSocket#group is unavailable" installed
 probe truffleruby "${TRUFFLERUBY_DOCKER_IMAGE:-ghcr.io/truffleruby/truffleruby:40.1.1}" \
-  "$TRUFFLERUBY_KEX_EXPECT" "$TRUFFLERUBY_KEX_MESSAGE" "$TRUFFLERUBY_CERT_EXPECT"
+  installed "" installed
 
 if [[ "$PROBED" -eq 0 ]]; then
   echo "COMPAT_ONLY selected no runtime: ${ONLY}" >&2
