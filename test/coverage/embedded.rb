@@ -10,7 +10,7 @@ module CoverageScenarios
     puts "fetched"
   RUBY
 
-  define("inline") do |c|
+  define("inline", via: :ruby) do |c|
     c.ruby_script(<<~RUBY)
       require "bundler/inline"
       gemfile(true) do
@@ -24,14 +24,14 @@ module CoverageScenarios
 
   setup_script = "require \"bundler/setup\"\nrequire \"pqfix_app\"\nputs \"loaded\"\n"
 
-  define("setup-auto-install") do |c|
+  define("setup-auto-install", via: :ruby) do |c|
     c.env["BUNDLE_AUTO_INSTALL"] = "true"
     c.gemfile('"pqfix_app"')
     c.ruby_script(setup_script)
   end
 
   # Without auto-install nothing may be fetched.
-  define("setup-without-auto-install", variants: %w[compliant], offline: true,
+  define("setup-without-auto-install", variants: %w[compliant], offline: true, via: :ruby,
     succeeded: ->(statuses, _) { statuses != [0] }) do |c|
     c.gemfile('"pqfix_app"')
     c.ruby_script(setup_script)
@@ -43,17 +43,17 @@ module CoverageScenarios
     c.bundle("exec", "ruby", "-e", "require 'pqfix_app'")
   end
 
-  define("remote-fetcher") do |c|
+  define("remote-fetcher", via: :ruby) do |c|
     c.ruby_script("paths = %w[versions]\n" + FETCH)
   end
 
-  define("connection-reuse", reuse: true) do |c|
+  define("connection-reuse", reuse: true, via: :ruby) do |c|
     c.ruby_script("paths = %w[versions names info/pqfix_app info/pqfix_base specs.4.8.gz]\n" + FETCH)
   end
 
   # other.test and downloads.test stand for the application's own servers. They
   # are classic in both variants and must be neither reported nor blocked.
-  define("unrelated-traffic", unrelated: ["other.test", "downloads.test"]) do |c|
+  define("unrelated-traffic", unrelated: ["other.test", "downloads.test"], via: :ruby) do |c|
     c.ruby_script(<<~RUBY)
       require "rubygems/remote_fetcher"
       require "net/http"

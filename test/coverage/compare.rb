@@ -51,7 +51,10 @@ module CoverageCompare
       "reports" => reports.size,
       "requests" => requests.size,
       "requests_per_handshake" => handshakes.map { |h| requests.count { |r| r["conn"] == h["conn"] } },
-      "unreported_handshakes" => unreported.map { |h| h.slice("conn", "listener", "sni", "group").merge("peer_port" => ports[h["conn"]]) },
+      "unreported_handshakes" => unreported.map do |h|
+        h.slice("conn", "listener", "sni", "group").merge("peer_port" => ports[h["conn"]],
+          "paths" => requests.filter_map { |r| r["path"] if r["conn"] == h["conn"] })
+      end,
       "unmatched_reports" => unmatched,
       "forbidden_requests" => forbidden.map { |r| r.slice("conn", "listener", "method", "path") }
     }

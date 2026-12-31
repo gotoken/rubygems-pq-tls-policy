@@ -94,7 +94,7 @@ With a policy configured:
 compares the client's trace with the server's records:
 
 ```sh
-gem build rubygems-pq-tls-policy.gemspec --output tmp/coverage/policy.gem
-COVERAGE_RUN=test/coverage/launcher-run script/coverage-docker \
-  --entry pq-bundle --policy-gem /work/tmp/coverage/policy.gem
+script/coverage-check pq-bundle enforce   # also: binstub, observe
 ```
+
+Recorded results: [test/coverage/results/matrix.md](../test/coverage/results/matrix.md).

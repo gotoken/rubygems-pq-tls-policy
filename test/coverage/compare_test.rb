@@ -39,6 +39,11 @@ class CoverageCompareTest < Minitest::Test
     assert_equal [2], result["unreported_handshakes"].map { |h| h["conn"] }
   end
 
+  def test_unreported_handshake_lists_its_requests
+    result = compare(server_log(handshake(1), request(1)), "")
+    assert_equal [["/versions"]], result["unreported_handshakes"].map { |h| h["paths"] }
+  end
+
   def test_extra_report
     result = compare(server_log(handshake(1)), report + report)
     refute result["ok"]

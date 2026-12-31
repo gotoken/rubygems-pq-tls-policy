@@ -11,6 +11,8 @@ on:
       - "lib/**"
       - "script/**"
       - "test/integration/pq_tls/**"
+      - "test/coverage/**"
+      - "exe/**"
       - ".github/workflows/pq-tls-integration.yml"
       - "rubygems-pq-tls-policy.gemspec"
       - "Gemfile"
@@ -21,6 +23,8 @@ on:
       - "lib/**"
       - "script/**"
       - "test/integration/pq_tls/**"
+      - "test/coverage/**"
+      - "exe/**"
       - ".github/workflows/pq-tls-integration.yml"
       - "rubygems-pq-tls-policy.gemspec"
       - "Gemfile"
@@ -128,6 +132,33 @@ jobs:
             echo "expected plugin entrypoint abort message" >&2
             exit 1
           fi
+
+  # pq-bundle and the binstub on stock Ruby: every TLS handshake against the
+  # server's records, when enforcing and when only observing. The script
+  # downloads Bundler gems first; the scenarios run without network access.
+  entry-point-coverage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    strategy:
+      fail-fast: false
+      matrix:
+        entry:
+          - pq-bundle
+          - binstub
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Enforce the policy
+        run: script/coverage-check ${{ matrix.entry }} enforce
+
+      - name: Observe only
+        run: script/coverage-check ${{ matrix.entry }} observe
 
   certificate-signature-policy:
     runs-on: ubuntu-24.04
