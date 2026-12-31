@@ -4,6 +4,9 @@
 
 ## 2.1.0 - UNRELEASED
 
+- Add `pq-bundle`, which runs Bundler with the policy in place before Bundler is loaded, and `pq-bundle-binstub DIR`, which writes an opt-in `bundle` binstub doing the same. A policy failure there always ends in a nonzero exit status, and a Bundler older than 2.5 is refused under a required policy. See `docs/launcher.md`.
+- Report policy violations without Bundler's issue report template.
+- Append `local_port=N` to trace lines.
 - Check Bundler's metadata requests (compact index) as well as gem downloads, on RubyGems 3.5 or newer with Bundler 2.5 or newer. Connections that were unchecked before can now be rejected.
 - Move the hook to RubyGems' private `Gem::Net::HTTP`; older RubyGems keeps the HTTPS pool hook.
 - Warn when Bundler loads the policy after fetching metadata, or when Bundler cannot be fully covered, and document preloading with `RUBYOPT`.

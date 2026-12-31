@@ -82,16 +82,15 @@ With a policy configured:
 - After a policy failure Bundler's own error output is off for the rest of the
   process; a later unrelated error is reported by its class name only.
 - A Bundler newer than 4.1 runs with a warning that it has not been tested.
-- Under a required policy, RubyGems older than 3.5 (no `Gem::Net::HTTP`) is
-  refused. That case and Windows are untested.
+  RubyGems older than 3.5 is refused under a required policy. That case and
+  Windows are untested.
 - Inside `bundle exec`, the binstub needs the gem to be visible to RubyGems
   there; otherwise it stops rather than run another `bundle`.
 
 ## Verifying
 
 `script/coverage-docker` runs real commands against a local TLS server and
-compares the client's trace with the server's records (see
-`test/coverage/README.md`):
+compares the client's trace with the server's records:
 
 ```sh
 gem build rubygems-pq-tls-policy.gemspec --output tmp/coverage/policy.gem

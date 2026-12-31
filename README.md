@@ -97,6 +97,10 @@ Once this gem is installed, RubyGems auto-loads its plugin entrypoint for RubyGe
 
 ### Using with Bundler
 
+The simplest way is `pq-bundle`, or a `bundle` binstub written by `pq-bundle-binstub DIR`. They put the policy in place before Bundler is loaded, need no `RUBYOPT`, and fail the command when Bundler recovers from a rejected connection. See [docs/launcher.md](docs/launcher.md) for the guarantees and limits.
+
+Without them:
+
 Preload the installed plugin with `RUBYOPT`:
 
 ```sh
@@ -120,7 +124,7 @@ Without `RUBYOPT`, the policy is only partly applied, or not applied at all, bec
 
 A lockfile whose `BUNDLED WITH` is 2.4 or older makes Bundler switch to that version, which fetches metadata through the general `Net::HTTP`. Those requests are not checked even with `RUBYOPT`. Update the lockfile with `bundle update --bundler`.
 
-A rejected connection makes Bundler exit with an error. The violation message appears inside Bundler's "unexpected error" report.
+A rejected connection makes Bundler exit with an error. The violation is printed as a Ruby error, not through Bundler's issue report template.
 
 ### Environment variables
 
