@@ -383,6 +383,35 @@ if [[ -e "$TMP/pushed_nonpq.gem" ]]; then
   exit 1
 fi
 
+echo "== trace alone observes a non-PQ connection and lets it through"
+(
+  cd "$TMP/work"
+  rm -f pq_tls_fixture-0.1.0.gem
+  output="$(
+    env -u RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY -u RUBYGEMS_GEM_SERVER_TLS_ALLOWED_GROUPS \
+      gem fetch pq_tls_fixture --clear-sources --source "$SOURCE_URL" 2>&1
+  )"
+  printf "%s\n" "$output"
+  expect_output_contains "$output" 'rubygems:tls] host=.*group="x25519"'
+  test -s pq_tls_fixture-0.1.0.gem
+)
+
+(
+  cd "$AUTOLOAD_WORK"
+  rm -f pq_tls_fixture-0.1.0.gem
+  echo "== installed plugin with trace alone"
+  output="$(
+    env -u RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY -u RUBYGEMS_GEM_SERVER_TLS_ALLOWED_GROUPS \
+      RUBYOPT="${RUBYGEMS_PQ_TLS_POLICY_INTEGRATION_COMPAT_RUBYOPT:-}" \
+      GEM_HOME="$AUTOLOAD_GEM_HOME" \
+      GEM_PATH="$AUTOLOAD_GEM_HOME" \
+      gem fetch pq_tls_fixture --clear-sources --source "$SOURCE_URL" 2>&1
+  )"
+  printf "%s\n" "$output"
+  expect_output_contains "$output" 'rubygems:tls] host=.*group="x25519"'
+  test -s pq_tls_fixture-0.1.0.gem
+)
+
 (
   cd "$AUTOLOAD_WORK"
   rm -f pq_tls_fixture-0.1.0.gem

@@ -13,6 +13,8 @@ RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_TRACE=1 \
   gem install rake
 ```
 
+A trace variable alone only observes: it rejects nothing. A runtime that cannot report the group prints `group=unobservable`, which is different from `group=nil` (the runtime reported no group).
+
 Require PQ TLS key exchange:
 
 ```sh
@@ -73,11 +75,13 @@ The plugin checks runtime capabilities when it is enabled, including the RubyGem
 If these capabilities are missing, the plugin fails closed before the requested RubyGems operation runs.
 
 The key exchange policy is not available on JRuby, because JRuby-OpenSSL does not expose the negotiated group.
+Tracing works there too: a key exchange trace prints `group=unobservable`.
 The certificate signature policy needs neither `SSLSocket#group` nor OpenSSL 3.5, and also works on JRuby.
 
 ## Configuration
 
-The plugin is disabled by default.
+The plugin is disabled by default. Setting a policy or a trace variable enables it.
+With trace variables only, it observes and never rejects a connection; if it cannot be set up, it prints a warning and the command continues.
 
 ```sh
 RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY=pq_required \
@@ -119,12 +123,12 @@ Supported environment variables:
 
 | Variable | Example | Meaning |
 |---|---|---|
-| `RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY` | `pq_required` | Enables policy enforcement. `default`, `off`, `disabled`, or unset disables it. |
+| `RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY` | `pq_required` | Enables policy enforcement. `default`, `off`, `disabled`, or unset disables enforcement. |
 | `RUBYGEMS_GEM_SERVER_TLS_ALLOWED_GROUPS` | `X25519MLKEM768` | Colon- or comma-separated list of allowed negotiated TLS groups. Names are not case-sensitive. |
 | `RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_POLICY` | `pq_observe` | Enables certificate signature observation or enforcement. `default`, `off`, `disabled`, or unset disables it. `pq_observe` only traces; `pq_required` rejects non-compliant chains. |
 | `RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_SCOPE` | `leaf` | Certificate signature check scope: `leaf`, `chain_any`, or `chain_all`. Defaults to `leaf`. |
-| `RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_TRACE` | `1` | Prints certificate signature policy observations. `pq_observe` also prints these observations. |
-| `RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_TRACE` | `1` | Prints observed TLS version, cipher, and negotiated group. |
+| `RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_TRACE` | `1` | Prints certificate signature observations, with or without a policy. `pq_observe` also prints these observations. |
+| `RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_TRACE` | `1` | Prints observed TLS version, cipher, and negotiated group (or `unobservable`), with or without a policy. |
 
 ### Certificate signature scope
 
@@ -377,7 +381,7 @@ To check each runtime against its expected result:
 script/compatibility-docker
 ```
 
-Each policy must either install or fail with `Gem::PqTlsPolicy::UnsupportedRuntime`, as fixed for that runtime in the script. Any other result fails the probe.
+Each policy must either install or fail with `Gem::PqTlsPolicy::UnsupportedRuntime`, as fixed for that runtime in the script. Each runtime must also complete a request with only the key exchange trace set, printing the group or `group=unobservable`. Any other result fails the probe.
 
 To check some runtimes only, or to use different images:
 

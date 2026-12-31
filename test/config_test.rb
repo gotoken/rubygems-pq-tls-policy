@@ -71,6 +71,23 @@ class ConfigTest < Minitest::Test
     end
   end
 
+  def test_trace_alone_enables_observation_only
+    %w[KEY_EXCHANGE CERT_SIGNATURE].each do |name|
+      with_env(
+        "RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY" => nil,
+        "RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_POLICY" => nil,
+        "RUBYGEMS_GEM_SERVER_TLS_#{name}_TRACE" => "1"
+      ) do
+        config = Gem::PqTlsPolicy::Config.new
+        assert config.enabled?
+        assert config.trace_only?
+        refute config.policy_configured?
+        refute config.pq_required?
+        refute config.cert_signature_pq_required?
+      end
+    end
+  end
+
   def test_unknown_policy_is_invalid
     with_env("RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY" => "pqc_only") do
       assert_raises(Gem::PqTlsPolicy::InvalidConfiguration) do

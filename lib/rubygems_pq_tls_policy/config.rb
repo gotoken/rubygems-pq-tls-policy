@@ -31,8 +31,17 @@ module Gem
           parse_cert_signature_algorithms(env[ALLOWED_CERT_SIGNATURE_ALGORITHMS_ENV])
       end
 
+      # A trace variable alone installs the hook too, to observe only.
       def enabled?
+        policy_configured? || trace? || cert_signature_trace?
+      end
+
+      def policy_configured?
         key_exchange_enabled? || cert_signature_enabled?
+      end
+
+      def trace_only?
+        enabled? && !policy_configured?
       end
 
       def key_exchange_enabled?
