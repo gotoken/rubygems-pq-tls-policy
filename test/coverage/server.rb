@@ -33,7 +33,7 @@ class CoverageServer
   private
 
   def emit(event, fields = {})
-    line = JSON.generate({ "event" => event }.merge(fields))
+    line = JSON.generate({ "event" => event, "t" => Process.clock_gettime(Process::CLOCK_REALTIME) }.merge(fields))
     @lock.synchronize { @log.puts(line) }
   end
 
@@ -135,7 +135,7 @@ class CoverageServer
 
   def respond(ssl, listener, method, path, headers, close)
     redirect = listener["redirect"]
-    if listener["require_auth"] && !headers.key?("authorization")
+    if !authorized?(listener["require_auth"], headers["authorization"])
       reply(ssl, "401 Unauthorized", method, "unauthorized\n", close, "WWW-Authenticate" => "Basic realm=\"fixture\"")
     elsif redirect && path.match?(Regexp.new(redirect.fetch("match", "^/")))
       reply(ssl, "302 Found", method, "", close, "Location" => redirect.fetch("to") + path)
@@ -146,6 +146,12 @@ class CoverageServer
     else
       reply(ssl, "404 Not Found", method, "not found\n", close)
     end
+  end
+
+  # require_auth is the expected "user:password"; neither side of the
+  # comparison is logged.
+  def authorized?(expected, given)
+    !expected || given == "Basic #{[expected].pack('m0')}"
   end
 
   def lookup(listener, path)

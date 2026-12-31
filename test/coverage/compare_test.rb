@@ -71,4 +71,48 @@ class CoverageCompareTest < Minitest::Test
     refute result["ok"]
     assert_equal 1, result["forbidden_requests"].size
   end
+
+  def accept(conn, port)
+    { "event" => "accept", "conn" => conn, "listener" => "gems.test", "peer_port" => port }
+  end
+
+  def ported(port, **options)
+    "#{report(**options).chomp} local_port=#{port}\n"
+  end
+
+  def two_connections
+    server_log(accept(1, 5001), handshake(1), accept(2, 5002), handshake(2))
+  end
+
+  def test_local_port_matching
+    result = compare(two_connections, ported(5002) + ported(5001))
+    assert result["ok"], result.inspect
+    assert_equal "local_port", result["matching"]
+  end
+
+  def test_one_missing_and_one_duplicate
+    by_count = compare(two_connections, report + report)
+    assert by_count["ok"]
+    assert_equal "counts", by_count["matching"]
+
+    result = compare(two_connections, ported(5002) + ported(5002))
+    refute result["ok"]
+    assert_equal [1], result["unreported_handshakes"].map { |h| h["conn"] }
+    assert_equal [5002], result["unmatched_reports"].map { |r| r["local_port"] }
+  end
+
+  def test_reused_port_is_matched_in_order
+    log = server_log(accept(1, 5001), handshake(1, group: "X25519"), accept(2, 5001), handshake(2))
+    assert compare(log, ported(5001, group: "X25519") + ported(5001))["ok"]
+    refute compare(log, ported(5001) + ported(5001))["ok"]
+    refute compare(log, ported(5001))["ok"]
+  end
+
+  def test_certificate_reports
+    line = "[rubygems:tls] host=gems.test cert_signature_scope=leaf " \
+      "cert_signature_algorithms=[\"ecdsa-with-SHA256\"] cert_pq=false"
+    result = compare(server_log(accept(1, 5001), handshake(1)), "#{line} port=443 local_port=5001\n", kind: :cert)
+    assert result["ok"], result.inspect
+    refute compare(server_log(handshake(1)), "", kind: :cert)["ok"]
+  end
 end
