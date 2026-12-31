@@ -1,0 +1,18 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Stand-in for a launcher such as the proposed pq-bundle.
+#   policy-exec /abs/policy.json COMMAND [ARGS...]
+policy, *command = ARGV
+abort "usage: policy-exec POLICY.json COMMAND [ARGS...]" if command.empty?
+
+separator = File::PATH_SEPARATOR
+boot = File.expand_path("../lib/poc_entry/boot.rb", __dir__)
+abort "policy-exec: the install path must not contain spaces" if boot.match?(/\s/)
+
+# Environment, not memory: it has to survive Bundler's re-exec and reach
+# subprocesses. Appended, so it cannot drop a policy that was already set.
+exec({
+  "RUBYGEMS_TLS_POLICY" => [ENV["RUBYGEMS_TLS_POLICY"], File.expand_path(policy)].compact.join(separator),
+  "RUBYOPT" => [ENV["RUBYOPT"], "-r#{boot}"].compact.join(" ")
+}, *command)

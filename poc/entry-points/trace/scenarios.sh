@@ -7,7 +7,7 @@ FIX=/tmp/fixture
 unset BUNDLE_APP_CONFIG BUNDLE_SILENCE_ROOT_WARNING http_proxy https_proxy HTTP_PROXY HTTPS_PROXY
 ruby "$POC/support/fixture.rb" $FIX /gems/bundler-4.1.3.gem >/dev/null || exit 1
 ruby "$POC/support/https_server.rb" $FIX 443 /tmp/server.log &
-for _ in $(seq 100); do [ -e $FIX/ready ] && break; sleep 0.1; done
+for _ in $(seq 100); do [ -e $FIX/ready-443 ] && break; sleep 0.1; done
 export SSL_CERT_FILE=$FIX/ca.pem
 
 fresh() { # NAME: empty HOME, GEM_HOME and project directory

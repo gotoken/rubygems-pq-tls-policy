@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "key_exchange": { "allowed_groups": ["X25519MLKEM768"], "on_mismatch": "report", "on_unavailable": "report" },
+  "certificate_signature": { "allowed_algorithms": ["2.16.840.1.101.3.4.3.17"], "scope": "leaf",
+                             "on_mismatch": "report", "on_unavailable": "report" }
+}
