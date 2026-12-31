@@ -197,8 +197,9 @@ A compliant connection prints trace output similar to:
 
 A non-compliant connection raises `Gem::PqTlsPolicy::Violation` before the RubyGems HTTP request proceeds. See "Certificate signature scope" for how certificate chains are interpreted.
 
-If the policy is enabled on an unsupported runtime, the RubyGems plugin entrypoint exits the `gem` command before the requested operation runs.
+If a policy variable is set and the plugin cannot be set up, for an unsupported runtime or any other error, the RubyGems plugin entrypoint exits the command before the requested operation runs.
 This is intentional because RubyGems treats ordinary plugin load exceptions as warnings and otherwise continues.
+It does not help if `rubygems_plugin.rb` itself cannot be parsed or read, or if RubyGems or Bundler never loads it.
 
 ## OpenSSL configuration
 
