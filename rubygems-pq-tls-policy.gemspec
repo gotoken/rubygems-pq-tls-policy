@@ -29,6 +29,7 @@ Gem::Specification.new do |spec|
     "exe/*",
     "README.md",
     "CHANGELOG.md",
+    "docs/*.md",
     "LICENSE.txt",
     "SECURITY.md"
   ]
