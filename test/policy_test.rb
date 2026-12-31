@@ -190,4 +190,97 @@ class PolicyTest < Minitest::Test
       assert_includes err, "cert_pq=true"
     end
   end
+
+  def test_plain_http_connection_is_not_checked
+    with_env("RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY" => "pq_required") do
+      http = Gem::PqTlsPolicy.extend_net_http_connection!(FakeHTTP.new(FakeSocket.new(nil)))
+      def http.use_ssl?
+        false
+      end
+
+      assert_equal true, http.send(:connect)
+      refute http.last_socket.closed
+    end
+  end
+
+  def test_prepended_then_extended_connection_is_checked_once
+    base = Class.new(FakeHTTP)
+    base.prepend(Gem::PqTlsPolicy::PerConnectionCheck)
+    http = base.new(FakeSocket.new("X25519MLKEM768"))
+    Gem::PqTlsPolicy.extend_net_http_connection!(http)
+    http.extend(Gem::PqTlsPolicy::PerConnectionCheck)
+
+    assert_checked_once_per_connect(http)
+  end
+
+  def test_extended_then_prepended_connection_is_checked_once
+    # The library never does this, and TruffleRuby's `super` recurses forever
+    # when one module is extended first and prepended afterwards.
+    skip "TruffleRuby cannot run this module order" if RUBY_ENGINE == "truffleruby"
+
+    base = Class.new(FakeHTTP)
+    http = base.new(FakeSocket.new("X25519MLKEM768"))
+    http.extend(Gem::PqTlsPolicy::PerConnectionCheck)
+    base.prepend(Gem::PqTlsPolicy::PerConnectionCheck)
+
+    assert_checked_once_per_connect(http)
+  end
+
+  def assert_checked_once_per_connect(http)
+    with_env(
+      "RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY" => "pq_required",
+      "RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_TRACE" => "1"
+    ) do
+      _out, err = capture_io do
+        http.send(:connect)
+        http.send(:connect)
+      end
+
+      assert_equal 2, err.scan("[rubygems:tls] host=").size
+      assert_equal 2, http.connect_calls
+    end
+  end
+  private :assert_checked_once_per_connect
+
+  def test_allowed_group_is_matched_case_insensitively
+    with_env(
+      "RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY" => "pq_required",
+      "RUBYGEMS_GEM_SERVER_TLS_ALLOWED_GROUPS" => "X25519"
+    ) do
+      http = Gem::PqTlsPolicy.extend_net_http_connection!(FakeHTTP.new(FakeSocket.new("x25519")))
+
+      assert_equal true, http.send(:connect)
+      refute http.last_socket.closed
+    end
+  end
+
+  def test_rejection_and_trace_keep_the_observed_spelling
+    with_env(
+      "RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY" => "pq_required",
+      "RUBYGEMS_GEM_SERVER_TLS_ALLOWED_GROUPS" => "x25519mlkem768",
+      "RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_TRACE" => "1"
+    ) do
+      http = Gem::PqTlsPolicy.extend_net_http_connection!(FakeHTTP.new(FakeSocket.new("x25519")))
+
+      error = nil
+      _out, err = capture_io do
+        error = assert_raises(Gem::PqTlsPolicy::Violation) { http.send(:connect) }
+      end
+
+      assert_includes error.message, 'used group="x25519"'
+      assert_includes err, 'group="x25519"'
+    end
+  end
+
+  def test_unknown_group_is_rejected
+    with_env(
+      "RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY" => "pq_required",
+      "RUBYGEMS_GEM_SERVER_TLS_ALLOWED_GROUPS" => "X25519"
+    ) do
+      http = Gem::PqTlsPolicy.extend_net_http_connection!(FakeHTTP.new(FakeSocket.new(nil)))
+
+      assert_raises(Gem::PqTlsPolicy::Violation) { http.send(:connect) }
+    end
+  end
+
 end
