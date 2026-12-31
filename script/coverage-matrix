@@ -97,7 +97,7 @@ def markdown(data)
   ENTRIES.each { |name, args| out << "- #{name}: `#{args.join(' ')}`\n" }
   out << "\nThe credential scenarios are run separately.\n\n"
   out << "- n/a: the scenario runs `ruby` or `gem`, so it does not go through this entry point.\n"
-  out << "- known gap: only observing with Bundler 2.4.22, the client says its metadata " \
+  out << "- known gap: only observing with a Bundler older than 2.5.7, the client says its metadata " \
     "is not reported, and exactly that handshake has no report.\n"
   out << "- `u` unreported handshakes, `x` reports without a handshake, `f` forbidden requests.\n"
   out << "\n## Runs: #{STATUSES.join(' / ')}\n\n| mode | #{COLUMNS.join(' | ')} |\n|---|#{'---|' * COLUMNS.size}\n"
@@ -129,7 +129,7 @@ environment = {
   "image" => ENV.fetch("COVERAGE_IMAGE_NAME", IMAGE), "ruby" => versions[0], "rubygems" => versions[1], "bundler" => versions[2],
   "openssl" => versions[3], "repository revision" => revision,
   "lib/ last changed in" => capture("git", "log", "-1", "--format=%H", "--", "lib"),
-  "fetched Bundler versions" => ENV.fetch("COVERAGE_BUNDLER_VERSIONS", "4.1.3 2.7.2 2.4.22")
+  "fetched Bundler versions" => ENV.fetch("COVERAGE_BUNDLER_VERSIONS", "4.1.3 4.0.26 2.7.2 2.6.9 2.5.23 2.5.7 2.5.6 2.4.22")
 }
 data = { "command" => "script/coverage-matrix", "environment" => environment,
   "stock environment" => baseline["environment"], "runs" => {} }
