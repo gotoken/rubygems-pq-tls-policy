@@ -90,9 +90,10 @@ none = OpenSSL::SSL::VERIFY_NONE
   # Does the group of a resumed handshake come from this handshake? The
   # client offers a different group the second time.
   server = PoCTLSServer.new(chain: pki, routes: routes, keep_alive: false)
-  first, session = connect(server, trusted, max_version: max, groups: "X25519MLKEM768:X25519")
-  second, = connect(server, trusted, max_version: max, groups: "X25519", session: session) if session
-  puts JSON.generate(case: "#{label} group offered: PQ first, X25519 only on resumption",
+  offers = max ? ["X25519:P-256", "P-256"] : ["X25519MLKEM768:X25519", "X25519"]
+  first, session = connect(server, trusted, max_version: max, groups: offers[0])
+  second, = connect(server, trusted, max_version: max, groups: offers[1], session: session) if session
+  puts JSON.generate(case: "#{label} groups offered: #{offers[0]}, then only #{offers[1]} on resumption",
                      first: first.slice(:resumed, :group), second: second&.slice(:resumed, :group),
                      server_saw: server.handshakes.map {|h| h.slice(:resumed, :group) })
   server.close
