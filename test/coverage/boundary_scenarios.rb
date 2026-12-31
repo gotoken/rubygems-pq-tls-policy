@@ -60,41 +60,35 @@ module CoverageScenarios
 
   # --- Bundler versions inside the supported range, selected by BUNDLER_VERSION
 
-  %w[2.5.0 2.5.23 2.6.9 4.0.26].each do |version|
-    define("bundler-#{version}") do |c|
-      c.install_local("bundler-#{version}")
-      c.env["BUNDLER_VERSION"] = version
-      c.gemfile('"pqfix_app"')
-      c.bundle("install")
-    end
+  def self.with_bundler(context, version, gem = "pqfix_app")
+    context.install_local("bundler-#{version}")
+    context.env["BUNDLER_VERSION"] = version
+    context.gemfile(gem.dump)
+    context.bundle("install")
   end
 
-  # --- a Bundler newer than tested: this Ruby's own, renumbered, first on the load path
-
-  NEWER = "4.99.0"
-
-  def self.newer_bundler(context)
-    lib = "#{context.dir}/newer-bundler"
-    FileUtils.mkdir_p(lib)
-    source = RbConfig::CONFIG["rubylibdir"]
-    FileUtils.cp_r(["#{source}/bundler.rb", "#{source}/bundler"], lib)
-    version = "#{lib}/bundler/version.rb"
-    File.write(version, File.read(version).sub(/VERSION = "[^"]+"/, "VERSION = \"#{NEWER}\""))
-    context.env["RUBYLIB"] = lib
-    context.gemfile('"pqfix_app"')
+  %w[2.5.7 2.5.23 2.6.9 4.0.26].each do |version|
+    define("bundler-#{version}") { |c| with_bundler(c, version) }
   end
 
+  # Bundler 2.5.0 to 2.5.6 replace Gem::Net with ::Net on a RubyGems that has
+  # no rubygems/net/http, so their metadata requests leave the checked client.
+  define("old-bundler-2.5.6", noncompliant: HOSTS.keys, old_bundler_gap: OLD_BUNDLER_GAP) do |c|
+    with_bundler(c, "2.5.6", "pqfix_base")
+  end
+
+  # --- a Bundler newer than tested (see CoverageRepo.renumber_bundler)
+
+  NEWER = CoverageRepo::NEWER_BUNDLER
   NEWER_WARNING = "warning: Bundler #{NEWER} is newer than the versions tested with this policy"
 
   define("untested-bundler", refused: true, warning: { observe: NEWER_WARNING }) do |c|
-    newer_bundler(c)
-    c.bundle("install")
+    with_bundler(c, NEWER)
   end
 
   define("untested-bundler-allowed", warning: { observe: NEWER_WARNING,
     enforce: "because RUBYGEMS_GEM_SERVER_TLS_ALLOW_UNTESTED_BUNDLER=#{NEWER} is set" }) do |c|
-    newer_bundler(c)
     c.env["RUBYGEMS_GEM_SERVER_TLS_ALLOW_UNTESTED_BUNDLER"] = NEWER
-    c.bundle("install")
+    with_bundler(c, NEWER)
   end
 end

@@ -226,7 +226,7 @@ class InstallTest < Minitest::Test
     require_vendored_net_http
     err = load_plugin(<<~RUBY)
       module Bundler
-        VERSION = "2.5.0"
+        VERSION = "2.5.7"
         class Fetcher; end
       end
     RUBY
@@ -240,7 +240,7 @@ class InstallTest < Minitest::Test
     require_vendored_net_http
     err = load_plugin(<<~RUBY)
       module Bundler
-        VERSION = "2.5.0"
+        VERSION = "2.5.7"
         autoload :Fetcher, "/nonexistent/fetcher"
       end
     RUBY
@@ -255,7 +255,7 @@ class InstallTest < Minitest::Test
   def test_no_late_load_warning_when_policy_is_disabled
     err = load_plugin(<<~RUBY, {})
       module Bundler
-        VERSION = "2.5.0"
+        VERSION = "2.5.7"
         class Fetcher; end
       end
     RUBY
@@ -277,7 +277,7 @@ class InstallTest < Minitest::Test
     err = load_plugin(<<~RUBY, CERT_REQUIRED)
       policy_stub(:vendored_net_http) { nil }
       module Bundler
-        VERSION = "2.5.0"
+        VERSION = "2.5.7"
       end
     RUBY
 

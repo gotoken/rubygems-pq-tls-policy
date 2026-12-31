@@ -7,7 +7,8 @@ class BundlerSupportTest < Minitest::Test
 
   def test_range
     assert_equal :too_old, Support.status("2.4.22")
-    assert_equal :supported, Support.status("2.5.0")
+    assert_equal :too_old, Support.status("2.5.6")
+    assert_equal :supported, Support.status("2.5.7")
     assert_equal :supported, Support.status(Support::MAX_TESTED_VERSION)
     assert_equal :untested, Support.status(Support::MAX_TESTED_VERSION.bump)
     assert_equal :untested, Support.status("#{Support::MAX_TESTED_VERSION}.1")

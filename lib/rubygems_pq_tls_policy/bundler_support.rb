@@ -5,9 +5,11 @@ module Gem
     # The Bundler versions this policy is tested with. The one place to
     # change when the tested range changes; see docs/launcher.md.
     module BundlerSupport
-      # First version whose metadata requests use Gem::Net::HTTP, which is
-      # where the policy is checked.
-      MIN_VERSION = Gem::Version.new("2.5.0")
+      # Oldest version whose metadata requests stay on Gem::Net::HTTP, where
+      # the policy is checked, with the RubyGems versions tested. Bundler
+      # 2.5.0 to 2.5.6 use ::Net::HTTP unless RubyGems has rubygems/net/http
+      # (3.5.0 to 3.5.6), a pairing that is not tested; older ones always do.
+      MIN_VERSION = Gem::Version.new("2.5.7")
       # Newest version the test suites ran with.
       MAX_TESTED_VERSION = Gem::Version.new("4.1.4")
       # Lets one exact newer version run under a required policy. Unsupported.

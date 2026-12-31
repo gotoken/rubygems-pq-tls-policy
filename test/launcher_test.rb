@@ -99,6 +99,11 @@ class LauncherTest < Minitest::Test
     assert_includes error.message, "refusing to run Bundler 2.4.22 under a required policy"
   end
 
+  def test_bundler_that_replaces_the_checked_client_is_refused_under_a_required_policy
+    error = assert_raises(Gem::PqTlsPolicy::UnsupportedRuntime) { check_bundler("2.5.6", CERT_REQUIRED) }
+    assert_includes error.message, "refusing to run Bundler 2.5.6 under a required policy"
+  end
+
   def test_old_bundler_is_reported_when_observing
     err = check_bundler("2.4.22", "RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_TRACE" => "1")
     assert_includes err, "metadata connections are not reported"
@@ -107,7 +112,7 @@ class LauncherTest < Minitest::Test
   def test_supported_bundler_is_accepted_and_a_newer_one_is_reported
     skip "this RubyGems has no Gem::Net::HTTP" unless guards_available?
 
-    assert_empty check_bundler("2.5.0", CERT_REQUIRED)
+    assert_empty check_bundler("2.5.7", CERT_REQUIRED)
     assert_empty check_bundler("4.1.4", CERT_REQUIRED)
     assert_includes check_bundler("4.2.0.dev", CERT_OBSERVE), "newer than the versions tested"
   end
@@ -116,7 +121,7 @@ class LauncherTest < Minitest::Test
     skip "this RubyGems has no Gem::Net::HTTP" unless guards_available?
 
     error = assert_raises(Gem::PqTlsPolicy::UnsupportedRuntime) { check_bundler("4.1.5", CERT_REQUIRED) }
-    assert_includes error.message, "Bundler 4.1.5 is newer than the versions tested with this policy (2.5.0 to 4.1.4)"
+    assert_includes error.message, "Bundler 4.1.5 is newer than the versions tested with this policy (2.5.7 to 4.1.4)"
   end
 
   def test_newer_bundler_selected_on_the_load_path_stops_before_its_command_line

@@ -48,7 +48,7 @@ With a policy configured:
   recovered from the error. The failure is printed once at the end. A nonzero
   status that Bundler chose is kept.
 - A policy error is printed as one line, not in Bundler's issue template.
-- A Bundler older than 2.5.0 fetches metadata with a different HTTP client,
+- A Bundler older than 2.5.7 fetches metadata with a different HTTP client,
   which is never patched. Under a required policy such a Bundler is refused
   when the lockfile, `BUNDLER_VERSION` or the load path selects it, also right
   after Bundler installed it. The version that is actually loaded is checked

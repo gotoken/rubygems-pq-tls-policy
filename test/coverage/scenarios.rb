@@ -33,10 +33,8 @@ module CoverageScenarios
   NOTICE = "[rubygems:tls] pq-bundle: no TLS policy is configured; running Bundler without one."
   # What a client says when an older Bundler fetches metadata outside the hook.
   OLD_BUNDLER_WARNING = {
-    launcher: "[rubygems:tls] warning: Bundler 2.4.22 fetches gem metadata outside this policy " \
-      "(Bundler 2.5.0 or newer on RubyGems 3.5 or newer is needed); its metadata connections are not reported.",
-    plugin: "[rubygems:tls] warning: Bundler metadata requests are not covered by " \
-      "this policy with this RubyGems/Bundler version."
+    launcher: /\[rubygems:tls\] warning: Bundler 2\.\d+\.\d+ fetches gem metadata outside this policy \(Bundler 2\.5\.7 or newer on RubyGems 3\.5 or newer is needed\); its metadata connections are not reported\.\z/,
+    plugin: /\[rubygems:tls\] warning: Bundler metadata requests are not covered by this policy with this RubyGems\/Bundler version\.\z/
   }.freeze
   # The only handshake that may go unreported then: [SNI, requests on it].
   OLD_BUNDLER_GAP = [["gems.test", ["/versions", "/info/pqfix_base"]]].freeze
@@ -550,7 +548,7 @@ module CoverageScenarios
     warning = OLD_BUNDLER_WARNING[LAUNCHERS.include?(options[:entry]) ? :launcher : :plugin]
     warnings = output.lines.grep(/\[rubygems:tls\] warning: Bundler /).map(&:chomp)
     unreported = comparison["unreported_handshakes"].map { |h| [h["sni"], h["paths"]] }
-    warnings.size == 1 && warnings.first.end_with?(warning) && unreported == scenario.old_bundler_gap
+    warnings.size == 1 && warnings.first.match?(warning) && unreported == scenario.old_bundler_gap
   end
 
   def self.traits_checks(scenario, variant, server_log, output, context, comparison, checks)

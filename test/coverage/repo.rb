@@ -12,7 +12,27 @@ module CoverageRepo
     build_fixtures("#{dir}/gems", "#{dir}/src")
     FileUtils.cp(Dir["#{bundler_gems_dir}/bundler-*.gem"], "#{dir}/gems") if bundler_gems_dir
     index(dir)
+    renumber_bundler("#{dir}/gems", "#{dir}/src") if bundler_gems_dir
     dir
+  end
+
+  NEWER_BUNDLER = "4.99.0"
+
+  # A Bundler newer than any tested one: a released Bundler under another
+  # version number. Built after the index, so no server offers it.
+  def self.renumber_bundler(gems, src)
+    original = Dir["#{gems}/bundler-4.1.*.gem"].max or return
+    root = "#{src}/bundler-#{NEWER_BUNDLER}"
+    package = Gem::Package.new(original)
+    package.extract_files(root)
+    spec = package.spec
+    version = "#{root}/lib/bundler/version.rb"
+    File.write(version, File.read(version).sub(spec.version.to_s, NEWER_BUNDLER))
+    spec.version = Gem::Version.new(NEWER_BUNDLER)
+    Dir.chdir(root) do
+      Gem::DefaultUserInteraction.use_ui(Gem::SilentUI.new) { Gem::Package.build(spec, true) }
+    end
+    FileUtils.mv("#{root}/#{spec.file_name}", gems)
   end
 
   def self.build_fixtures(gems, src)
@@ -84,5 +104,5 @@ module CoverageRepo
       File.binwrite("#{dir}/quick/Marshal.4.8/#{spec.full_name}.gemspec.rz", Zlib.deflate(Marshal.dump(spec)))
     end
   end
-  private_class_method :build_fixtures, :fixture, :index, :info_line, :legacy_indexes
+  private_class_method :build_fixtures, :fixture, :index, :info_line, :legacy_indexes, :renumber_bundler
 end
