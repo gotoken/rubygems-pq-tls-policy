@@ -247,8 +247,8 @@ index 0000000..f4b3783
 +
 +  ##
 +  # Raised by a connection whose policy rejected the handshake. It is not a
-+  # Gem::RemoteFetcher::FetchError or an OpenSSL error, so it is not retried
-+  # and does not make a caller fall back to another endpoint.
++  # Gem::RemoteFetcher::FetchError or an OpenSSL error, so callers do not fall
++  # back to another endpoint. Bundler::Retry still retries it.
 +
 +  class ViolationError < Gem::Exception
 +    attr_reader :result
