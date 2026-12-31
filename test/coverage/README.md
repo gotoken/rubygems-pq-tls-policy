@@ -87,7 +87,12 @@ counts; the result's `matching` field says which was used.
 
 `script/coverage-matrix` runs the scenarios in every policy mode with stock
 `bundle`, installed plugin auto-loading and `RUBYOPT` preload, and writes
-summaries to `results/`. The credential scenarios are run separately.
+summaries to `results/`. The credential scenarios are run separately. The
+`observe` and `trace-cert` runs in the recorded baseline fail because that
+revision of `lib/` installs no hook when only a trace variable is set
+([#27](https://github.com/gotoken/rubygems-pq-tls-policy/issues/27)). The
+`inline` report gap comes from `bundler/inline` installing in a forked process
+with `$VERBOSE = nil`, which silences `Kernel#warn`.
 
 ## Files
 
