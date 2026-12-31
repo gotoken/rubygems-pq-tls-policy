@@ -39,10 +39,13 @@ With a policy configured:
   Bundler restarts itself it starts through the launcher again.
 - The policy is read once. Changing the variables later, for example in a
   Gemfile, does not change it in that process or when Bundler restarts itself.
-- If the policy cannot be set up (invalid value, unsupported runtime, a
-  missing file, any other error), the command stops with a nonzero status
-  before Bundler is loaded. It never continues without the policy. A trace
-  variable alone enforces nothing, so there an unsupported runtime only warns.
+- If a required policy cannot be set up (invalid value, unsupported runtime,
+  a missing file, any other error), the command stops with a nonzero status
+  before Bundler is loaded (for `bundle exec`, an unsupported runtime is found
+  at the first connection). It never continues without the policy. An invalid
+  value under `pq_observe` stops the command the same way; an unsupported
+  runtime there fails at the first connection. A trace variable alone enforces
+  nothing, so there either one only warns and Bundler runs.
 - A connection that fails a check is closed before any request is sent on it.
 - After the first policy failure every further connection in the process is
   refused before it is opened, and every further request on a connection that
@@ -91,10 +94,15 @@ With a policy configured:
 - `pq-bundle _VERSION_ ...` does not work: the wrapper RubyGems generates for
   `pq-bundle` reads that argument as a version of this gem. Use
   `BUNDLER_VERSION=VERSION pq-bundle ...` or the binstub.
-- The runtime check needs OpenSSL. For `bundle exec` it runs before the first
-  connection instead of at launch, because loading OpenSSL at launch would
-  stop an application that locks another version of the openssl gem. For the
-  same reason `pq-bundle` starts a second Ruby process.
+- The runtime check needs OpenSSL. Under a required policy it runs at launch,
+  except for `bundle exec`; otherwise it runs before the first connection,
+  because loading OpenSSL at launch can stop an application that locks another
+  version of the openssl gem. For the same reason `pq-bundle` starts a second
+  Ruby process.
+- So under a required policy, a command that sets up the bundle in the
+  launched process, such as `bundle console`, fails with `You have already
+  activated openssl ...` when the Gemfile locks another openssl version,
+  although stock `bundle console` works.
 - While a policy is configured, `Kernel.exec` and `Kernel.load` are wrapped
   in the launched process, including an application that `bundle exec` loads
   in-process. They only act after a policy failure, where they exit instead.

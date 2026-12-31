@@ -82,6 +82,43 @@ class LauncherTest < Minitest::Test
     assert_includes err, "InvalidConfiguration"
   end
 
+  # An application may lock another openssl version than the default one.
+  def test_openssl_is_not_loaded_at_launch_without_a_required_policy
+    skip "this RubyGems has no Gem::Net::HTTP" unless guards_available?
+
+    [{ "RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_TRACE" => "1" }, CERT_OBSERVE, CERT_REQUIRED].each do |env|
+      out, err, status = run_ruby(env, "-e", <<~RUBY)
+        require #{File.join(LIB, 'rubygems_pq_tls_policy/launcher').dump}
+        Gem::PqTlsPolicy::Launcher.send(:prepare, ["console"], ">= 0.a")
+        puts $LOADED_FEATURES.any? { |path| path.end_with?("/openssl.rb") }
+      RUBY
+
+      assert status.success?, err
+      assert_equal "#{env == CERT_REQUIRED}\n", out, env.inspect
+    end
+  end
+
+  def test_invalid_value_with_only_a_trace_variable_warns_and_runs_bundler
+    env = { "RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_TRACE" => "1",
+      "RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_SCOPE" => "bogus" }
+    out, err, status = run_launcher(env, "--version")
+
+    assert status.success?, err
+    assert_match(/\d+\.\d+\.\d+/, out)
+    assert_includes err, "[rubygems:tls] warning: tracing is not available:"
+    assert_includes err, "InvalidConfiguration"
+  end
+
+  def test_invalid_value_stops_before_bundler_when_observing_by_policy
+    out, err, status = run_launcher(
+      CERT_OBSERVE.merge("RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_SCOPE" => "bogus"), "--version"
+    )
+
+    assert_equal 1, status.exitstatus
+    assert_empty out
+    assert_includes err, "Bundler was not started"
+  end
+
   def test_unexpected_setup_error_stops_before_bundler
     out, err, status = run_ruby(CERT_REQUIRED, "-e", <<~RUBY, "--", "--version")
       require #{File.join(LIB, 'rubygems_pq_tls_policy/launcher').dump}
