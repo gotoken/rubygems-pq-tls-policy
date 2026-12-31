@@ -55,7 +55,7 @@ class PluginErrorTest < Minitest::Test
   def test_configured_policy_aborts_when_installation_fails
     breakage = lambda do |lib|
       File.open(File.join(File.dirname(lib), "rubygems_pq_tls_policy.rb"), "a") do |file|
-        file.puts "def (Gem::PqTlsPolicy).install! = nil.broken"
+        file.puts "def (Gem::PqTlsPolicy).install!(*); nil.broken; end"
       end
     end
     with_broken_copy(breakage) do |plugin|
@@ -63,6 +63,7 @@ class PluginErrorTest < Minitest::Test
 
       refute success
       assert_includes err, "RubyGems PQ TLS policy failed to load"
+      assert_includes err, "(NoMethodError)"
     end
   end
 
@@ -82,7 +83,7 @@ class PluginErrorTest < Minitest::Test
   def test_trace_only_warns_on_an_unsupported_runtime
     breakage = lambda do |lib|
       File.open(File.join(File.dirname(lib), "rubygems_pq_tls_policy.rb"), "a") do |file|
-        file.puts "def (Gem::PqTlsPolicy).validate_runtime!(*) = raise(Gem::PqTlsPolicy::UnsupportedRuntime, 'no hook')"
+        file.puts "def (Gem::PqTlsPolicy).validate_runtime!(*); raise Gem::PqTlsPolicy::UnsupportedRuntime, 'no hook'; end"
       end
     end
     with_broken_copy(breakage) do |plugin|
