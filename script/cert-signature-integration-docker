@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-IMAGE="${RUBY_DOCKER_IMAGE:-ruby:4.0.5-trixie}"
+IMAGE="${RUBY_DOCKER_IMAGE:-ruby:4.1.0-trixie}"
 MATRIX="${MATRIX:-single}"
 
 docker_run_case() {
@@ -15,6 +15,7 @@ docker_run_case() {
   docker run --rm \
     -v "${ROOT}:/work" \
     -w /work \
+    -e PORT="${PORT:-8443}" \
     -e CERT_SIG_CASE="$cert_case" \
     -e CERT_SIG_POLICY="$policy" \
     -e CERT_SIG_SCOPE="$scope" \

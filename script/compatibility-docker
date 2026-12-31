@@ -1,29 +1,50 @@
 #!/usr/bin/env bash
+# Checks each runtime against a fixed expectation:
+#   PQC available            -> ruby trixie
+#   classic only             -> ruby bookworm (and script/classic-client-integration)
+#   observation API missing  -> JRuby
+# COMPAT_ONLY=name[,name] runs a subset: trixie, bookworm, jruby, truffleruby.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ONLY="${COMPAT_ONLY:-trixie,bookworm,jruby,truffleruby}"
 
-IMAGES=(
-  "${JRUBY_DOCKER_IMAGE:-jruby:latest}"
-  "${TRUFFLERUBY_DOCKER_IMAGE:-ghcr.io/flavorjones/truffleruby:latest}"
-)
+# Unverified: the TruffleRuby image has not been run yet. These assume that its
+# openssl library has no SSLSocket#group and that certificates can be inspected.
+TRUFFLERUBY_KEX_EXPECT="unsupported"
+TRUFFLERUBY_KEX_MESSAGE="SSLSocket#group is unavailable"
+TRUFFLERUBY_CERT_EXPECT="installed"
 
-for image in "${IMAGES[@]}"; do
-  echo "== compatibility probe: ${image}"
+# run_policy IMAGE ENV_ASSIGNMENT EXPECT [MESSAGE]
+run_policy() {
+  local image="$1"
+  local policy="$2"
+  local expect="$3"
+  local message="${4:-}"
+  local output status expected_status
+
+  case "$expect" in
+    installed) expected_status=0 ;;
+    unsupported) expected_status=42 ;;
+    *)
+      echo "expectation must be installed or unsupported: ${expect}" >&2
+      exit 1
+      ;;
+  esac
+
+  echo "-- ${policy}: expect ${expect}"
 
   set +e
   output="$(
     docker run --rm \
       -v "${ROOT}:/work" \
       -w /work \
+      -e "${policy}" \
       "${image}" \
       ruby -Ilib -rrubygems_pq_tls_policy -e '
-        puts RUBY_DESCRIPTION
-        Gem::PqTlsPolicy::Diagnostic.report($stdout)
-
-        ENV["RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY"] = "pq_required"
         begin
           Gem::PqTlsPolicy.install_if_enabled
+          abort "policy was not installed" unless Gem::PqTlsPolicy.installed?
           puts "policy installed"
         rescue Gem::PqTlsPolicy::UnsupportedRuntime => e
           warn "#{e.class}: #{e.message}"
@@ -36,24 +57,56 @@ for image in "${IMAGES[@]}"; do
 
   printf "%s\n" "$output"
 
-  case "$status" in
-    0)
-      if ! grep -q "policy installed" <<<"$output"; then
-        echo "expected policy installation confirmation for ${image}" >&2
-        exit 1
-      fi
-      ;;
-    42)
-      if ! grep -q "Gem::PqTlsPolicy::UnsupportedRuntime" <<<"$output"; then
-        echo "expected UnsupportedRuntime for ${image}" >&2
-        exit 1
-      fi
-      ;;
-    *)
-      echo "unexpected compatibility probe exit status ${status} for ${image}" >&2
-      exit "$status"
-      ;;
-  esac
-done
+  if [[ "$status" -ne "$expected_status" ]]; then
+    echo "expected ${expect} (exit ${expected_status}) for ${image}, got exit ${status}" >&2
+    exit 1
+  fi
+
+  if [[ "$expect" == "installed" ]]; then
+    message="policy installed"
+  fi
+
+  if ! grep -qF "$message" <<<"$output"; then
+    echo "expected output to contain: ${message}" >&2
+    exit 1
+  fi
+}
+
+# probe NAME IMAGE KEX_EXPECT KEX_MESSAGE CERT_EXPECT
+probe() {
+  local name="$1"
+  local image="$2"
+
+  if [[ ",${ONLY}," != *",${name},"* ]]; then
+    return
+  fi
+
+  echo "== compatibility probe: ${name} (${image})"
+  docker run --rm \
+    -v "${ROOT}:/work" \
+    -w /work \
+    "${image}" \
+    ruby -Ilib -rrubygems_pq_tls_policy -e 'puts RUBY_DESCRIPTION; Gem::PqTlsPolicy::Diagnostic.report($stdout)'
+
+  run_policy "$image" "RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY=pq_required" "$3" "$4"
+  run_policy "$image" "RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_POLICY=pq_observe" "$5"
+  PROBED=$((PROBED + 1))
+}
+
+PROBED=0
+
+probe trixie "${RUBY_DOCKER_IMAGE:-ruby:4.1.0-trixie}" \
+  installed "" installed
+probe bookworm "${UNSUPPORTED_RUBY_DOCKER_IMAGE:-ruby:4.1.0-bookworm}" \
+  unsupported "OpenSSL runtime must be 3.5.0 or newer" installed
+probe jruby "${JRUBY_DOCKER_IMAGE:-jruby:10.1.3.1-jdk25}" \
+  unsupported "SSLSocket#group is unavailable" installed
+probe truffleruby "${TRUFFLERUBY_DOCKER_IMAGE:-ghcr.io/truffleruby/truffleruby:40.1.1}" \
+  "$TRUFFLERUBY_KEX_EXPECT" "$TRUFFLERUBY_KEX_MESSAGE" "$TRUFFLERUBY_CERT_EXPECT"
+
+if [[ "$PROBED" -eq 0 ]]; then
+  echo "COMPAT_ONLY selected no runtime: ${ONLY}" >&2
+  exit 1
+fi
 
 echo "== compatibility probes complete"

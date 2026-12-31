@@ -53,7 +53,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Run JRuby and TruffleRuby Docker probes
+      - name: Run runtime expectation probes
         run: script/compatibility-docker
 
       - name: Write compatibility summary
@@ -64,7 +64,7 @@ jobs:
             echo ""
             echo "- Job status so far: \`${{ job.status }}\`"
             echo ""
-            echo "See the job log for JRuby and TruffleRuby diagnostics."
+            echo "See the job log for per-image diagnostics and expectations."
           } >> "$GITHUB_STEP_SUMMARY"
 
   ruby27-openssl4:

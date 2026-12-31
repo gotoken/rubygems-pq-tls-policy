@@ -28,11 +28,19 @@ on:
       - "Rakefile"
 
 jobs:
+  # PQC available, plus a classic-only client on the same PQ-capable runtime.
   pq-tls-integration:
     runs-on: ubuntu-24.04
     container:
-      image: ruby:4.0.5-trixie
+      image: ${{ matrix.ruby_image }}
     timeout-minutes: 30
+
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby_image:
+          - ruby:4.1.0-trixie
+          - ruby:4.0.10-trixie
 
     steps:
       - uses: actions/checkout@v5
@@ -52,19 +60,23 @@ jobs:
       - name: Run localhost real-TLS integration
         run: script/integration
 
+      - name: Reject a classic-only client
+        run: script/classic-client-integration
+
       - name: Upload integration logs
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: pq-tls-integration-logs
+          name: pq-tls-integration-logs-${{ strategy.job-index }}
           path: |
             tmp/integration/*.log
             tmp/integration/**/*.log
 
+  # Classic only: the runtime cannot negotiate or report PQ groups.
   unsupported-plugin-autoload:
     runs-on: ubuntu-24.04
     container:
-      image: ruby:4.0.5-bookworm
+      image: ruby:4.1.0-bookworm
     timeout-minutes: 10
 
     steps:
@@ -123,37 +135,37 @@ jobs:
       matrix:
         include:
           - name: observe-classic-leaf
-            ruby_image: ruby:4.0.5-trixie
+            ruby_image: ruby:4.1.0-trixie
             cert_case: classic-leaf-classic-chain
             policy: pq_observe
             scope: leaf
             expect: pass
           - name: require-classic-leaf-fails
-            ruby_image: ruby:4.0.5-trixie
+            ruby_image: ruby:4.1.0-trixie
             cert_case: classic-leaf-classic-chain
             policy: pq_required
             scope: leaf
             expect: fail
           - name: require-pq-leaf-passes
-            ruby_image: ruby:4.0.5-trixie
+            ruby_image: ruby:4.1.0-trixie
             cert_case: pq-leaf-classic-chain
             policy: pq_required
             scope: leaf
             expect: pass
           - name: require-pq-leaf-classic-chain-all-fails
-            ruby_image: ruby:4.0.5-trixie
+            ruby_image: ruby:4.1.0-trixie
             cert_case: pq-leaf-classic-chain
             policy: pq_required
             scope: chain_all
             expect: fail
           - name: require-classic-leaf-pq-chain-any-passes
-            ruby_image: ruby:4.0.5-trixie
+            ruby_image: ruby:4.1.0-trixie
             cert_case: classic-leaf-pq-chain
             policy: pq_required
             scope: chain_any
             expect: pass
           - name: require-pq-leaf-pq-chain-all-passes
-            ruby_image: ruby:4.0.5-trixie
+            ruby_image: ruby:4.1.0-trixie
             cert_case: pq-leaf-pq-chain
             policy: pq_required
             scope: chain_all
