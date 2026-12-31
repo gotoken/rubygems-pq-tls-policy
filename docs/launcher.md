@@ -126,4 +126,4 @@ compares the client's trace with the server's records:
 script/coverage-check pq-bundle enforce   # also: binstub, observe
 ```
 
-Recorded results: [test/coverage/results/matrix.md](../test/coverage/results/matrix.md).
+Recorded results: [test/coverage/results/matrix.md](https://github.com/gotoken/rubygems-pq-tls-policy/blob/main/test/coverage/results/matrix.md).

@@ -56,17 +56,18 @@ class EnforcementTest < Minitest::Test
       Thread.new do
         loop do
           client = server.accept
-          EVENTS << "#{name}:accept"
-          Thread.new(client) do |io|
+          # One log per connection: threads of two connections have no order.
+          EVENTS << (log = ["#{name}:accept"])
+          Thread.new(client, log) do |io, log|
             begin
               if cert_and_key
                 io.accept
-                EVENTS << "#{name}:handshake"
+                log << "#{name}:handshake"
               end
               while (line = io.gets)
                 path = line.split[1]
                 nil until ["\r\n", nil].include?(io.gets)
-                EVENTS << "#{name}:request #{path}"
+                log << "#{name}:request #{path}"
                 head = respond ? respond.call(path) : nil
                 io.write(head || "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
               end
@@ -81,11 +82,12 @@ class EnforcementTest < Minitest::Test
       tcp.addr[1]
     end
 
+    # Connection by connection, in the order they were accepted.
     def events
       sleep 0.3
       list = []
       list << EVENTS.pop until EVENTS.empty?
-      list
+      list.flatten
     end
 
     # A connection made without RubyGems. Only the copy of net-http is hooked.
@@ -375,8 +377,8 @@ class EnforcementTest < Minitest::Test
     assert_equal 2, out.scan("error=Gem::PqTlsPolicy::Violation: RubyGems gem-server TLS certificate signature policy violation").size, out + err
     assert_equal ["ok"] * 3, out.scan(/^result=(.*)$/).flatten
     assert_includes out, 'events=["a:accept", "a:handshake", "a:request /first", ' \
-      '"b:accept", "b:handshake", "b:accept", "b:handshake", ' \
-      '"a:request /on-open-connection", "a:accept", "a:handshake", "a:request /new-connection"]'
+      '"a:request /on-open-connection", "b:accept", "b:handshake", "b:accept", "b:handshake", ' \
+      '"a:accept", "a:handshake", "a:request /new-connection"]'
     assert status.success?, "a rescued violation leaves the exit status to the caller"
   end
 
