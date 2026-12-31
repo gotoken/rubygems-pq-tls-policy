@@ -8,8 +8,8 @@ Gem::Specification.new do |spec|
   spec.authors = ["Kentaro Goto"]
   spec.email = ["gotoken@gmail.com"]
 
-  spec.summary = "RubyGems TLS key exchange policy plugin"
-  spec.description = "Checks negotiated TLS key exchange groups for RubyGems gem-server HTTPS connections."
+  spec.summary = "Post-quantum (PQ) TLS policy plugin for RubyGems"
+  spec.description = "Observes and enforces post-quantum (PQ) TLS policies for RubyGems HTTPS connections to gem servers, covering key exchange groups and certificate signature algorithms."
   spec.homepage = "https://github.com/gotoken/rubygems-pq-tls-policy"
   spec.license = "MIT"
   spec.required_ruby_version = ">= 2.7"

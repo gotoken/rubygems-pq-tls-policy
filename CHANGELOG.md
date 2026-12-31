@@ -13,6 +13,7 @@
 - Explain in the error message that the key exchange policy is not available on JRuby.
 - Report `peer_sigalg`, the RubyGems net-http copy, and the availability of each policy in the diagnostic.
 - Fail CI, instead of skipping, when expected Bundler metadata or `Gem::Net::HTTP` coverage is missing.
+- Say "post-quantum (PQ)" in the gem summary, description and README headline.
 - Test on Ruby 4.1.0, Ruby 4.0.10, JRuby 10.1.3.1 and TruffleRuby 40.1.1, with a fixed expected result for each runtime.
 - Document HTTPS connection paths, TLS observability per runtime, and API gaps.
 

@@ -1,6 +1,11 @@
 # rubygems-pq-tls-policy
 
-RubyGems plugin that checks negotiated TLS properties for RubyGems gem-server HTTPS connections when explicitly enabled.
+A RubyGems plugin for observing and enforcing post-quantum (PQ) TLS
+policies on HTTPS connections to gem servers.
+
+When explicitly enabled, it checks the negotiated TLS key exchange
+group and the signature algorithms used in the server's certificate
+chain. These checks can be configured independently.
 
 This repository is an experimental starting point for testing post-quantum TLS policy enforcement around RubyGems operations.
 
