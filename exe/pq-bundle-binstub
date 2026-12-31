@@ -1,0 +1,34 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require_relative "../lib/rubygems_pq_tls_policy/binstub"
+
+usage = <<~TEXT
+  Usage: pq-bundle-binstub DIR
+
+  Writes DIR/bundle, a binstub that runs Bundler with the RubyGems PQ TLS
+  policy in place before Bundler is loaded. Only that file is written.
+TEXT
+
+case ARGV
+when ["-h"], ["--help"]
+  puts usage
+  exit
+end
+abort usage unless ARGV.size == 1 && !ARGV.first.start_with?("-")
+
+begin
+  path = Gem::PqTlsPolicy::Binstub.write(ARGV.first)
+rescue Gem::PqTlsPolicy::Binstub::Refused, SystemCallError => e
+  abort "pq-bundle-binstub: #{e.message}"
+end
+
+puts <<~TEXT
+  Wrote #{path}
+
+  Run it by its path, or put its directory first in PATH where you want it:
+
+    export PATH="#{File.dirname(path)}:$PATH"
+
+  PATH and shell configuration were not changed. Delete the file to undo.
+TEXT

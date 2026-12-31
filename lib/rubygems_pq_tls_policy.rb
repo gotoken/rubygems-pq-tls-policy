@@ -29,6 +29,15 @@ module Gem
         return true if installed?
 
         validate_runtime!(config)
+        install_hook!
+      end
+
+      # Puts the check in place without validating the runtime, which needs
+      # OpenSSL loaded. The launcher validates separately.
+      def install_hook!
+        return true if installed?
+
+        require "rubygems/request"
         if (http = vendored_net_http)
           # Gem::Net::HTTP is private to RubyGems and Bundler, so this covers
           # their connections without touching ::Net::HTTP.
@@ -64,7 +73,7 @@ module Gem
         hostname = http.respond_to?(:address) ? http.address : "unknown"
 
         if config.trace?
-          warn "[rubygems:tls] host=#{hostname} version=#{safe_ssl_version(socket)} cipher=#{safe_cipher_name(socket)} group=#{group.inspect}"
+          warn "[rubygems:tls] host=#{hostname} version=#{safe_ssl_version(socket)} cipher=#{safe_cipher_name(socket)} group=#{group.inspect} port=#{http.respond_to?(:port) ? http.port : "unknown"}"
         end
 
         if config.pq_required? && !allowed_group?(group, config.allowed_groups)

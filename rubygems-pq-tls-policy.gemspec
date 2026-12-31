@@ -25,6 +25,7 @@ Gem::Specification.new do |spec|
 
   spec.files = Dir[
     "lib/**/*.rb",
+    "lib/rubygems_pq_tls_policy/launcher/bundle",
     "exe/*",
     "README.md",
     "CHANGELOG.md",
@@ -33,7 +34,7 @@ Gem::Specification.new do |spec|
   ]
 
   spec.bindir = "exe"
-  spec.executables = ["rubygems-pq-tls-policy-diagnose"]
+  spec.executables = ["pq-bundle", "pq-bundle-binstub", "rubygems-pq-tls-policy-diagnose"]
   spec.require_paths = ["lib"]
 
   spec.add_dependency "openssl", "~> 4.0", ">= 4.0.0"
