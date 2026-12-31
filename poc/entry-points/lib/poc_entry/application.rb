@@ -30,7 +30,7 @@ module PocEntry
       return if sources.empty?
 
       Gate.prepare = method(:keep_verification)
-      Gate.defer { deliver(entries(sources)) }
+      Gate.defer { PocEntry.deliver(entries(sources)) }
     end
 
     def capture(env: ENV, gemrcs: default_gemrcs(env))
@@ -93,11 +93,6 @@ module PocEntry
       rescue Json::Error
         raise Unusable, "#{source.origin}: policy file is not valid JSON"
       end
-    end
-
-    def deliver(entries)
-      PocEntry.deliver(entries)
-      Gate.client&.exit_on_reject!
     end
 
     # Bundler's ssl_verify_mode and ssl_ca_cert are honoured from the project's

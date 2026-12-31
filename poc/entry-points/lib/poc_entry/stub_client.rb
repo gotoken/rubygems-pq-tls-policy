@@ -18,8 +18,6 @@ module PocEntry
         @entries = (@entries + new_entries).freeze
       end
 
-      def exit_on_reject! = nil # every refusal is already a SystemExit
-
       def prepare(_http) = nil
 
       def verify(http, socket)
@@ -41,10 +39,11 @@ module PocEntry
           "leaf_signature_oid" => certificate && OpenSSL::ASN1.decode(certificate.to_der).value[1].value[0].oid }
       end
 
-      # net-http checks the host name unless verification or that check is off.
+      # Weaker than #28's: a verify callback that accepts a failure is not seen.
       def authenticated(http, socket)
-        verified = http.verify_mode != OpenSSL::SSL::VERIFY_NONE && http.verify_hostname != false &&
-                   socket.verify_result == OpenSSL::X509::V_OK
+        certificate = socket.peer_cert
+        verified = http.verify_mode != OpenSSL::SSL::VERIFY_NONE && socket.verify_result == OpenSSL::X509::V_OK &&
+                   certificate && OpenSSL::SSL.verify_certificate_identity(certificate, http.address)
         verified ? "verified" : "unverified"
       end
 

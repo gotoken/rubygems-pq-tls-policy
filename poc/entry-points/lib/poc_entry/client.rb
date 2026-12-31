@@ -6,19 +6,10 @@ require_relative "report"
 module PocEntry
   # Hands policy data to the #28 consumer, using the process-wide requirement
   # list added by process-requirements.patch. A prototype, not a proposed API.
+  # A refusal is the client's ViolationError, a SecurityError: final, not
+  # retried, and reported by the patched `gem` and `bundle` as an error.
   module Client
-    @exit_on_reject = false
-
     class << self
-      # A command-line process exits on a refusal: the client's error is a
-      # StandardError, which Bundler's self-install would swallow and its CLI
-      # would report as a bug. A library gets the exception.
-      attr_reader :exit_on_reject
-
-      def exit_on_reject!
-        @exit_on_reject = true
-      end
-
       def add(entries)
         entries.each do |entry|
           Gem::TLSPolicy.require_for_process(Gem::TLSPolicy.new(entry.policy), reporter(entry.origin))
@@ -40,7 +31,6 @@ module PocEntry
         results.define_singleton_method(:record) do |result|
           super(result)
           warn Report.line(origin, result)
-          exit(1) if result["decision"] == "reject" && Client.exit_on_reject
           self
         end
         results

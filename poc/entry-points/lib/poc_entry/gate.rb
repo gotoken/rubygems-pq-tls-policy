@@ -77,13 +77,12 @@ module PocEntry
 
       def connect
         Gate.before(self)
-        super
-        return unless use_ssl?
-
         begin
-          Gate.client&.verify(self, @socket.io)
+          super
+          Gate.client&.verify(self, @socket.io) if use_ssl?
         rescue Exception # rubocop:disable Lint/RescueException
-          @socket.close
+          # net-http closes only for a StandardError; a violation is not one.
+          @socket.close if @socket && !@socket.closed?
           raise
         end
       end

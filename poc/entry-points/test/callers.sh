@@ -100,6 +100,20 @@ for caller in $CALLERS; do
 done
 start_server X25519
 
+# No policy first, to show the exposure; then the launcher.
+echo "--- project ssl_verify_mode 0, untrusted certificate, require_authenticated"
+unset SSL_CERT_FILE
+start_server
+project_off() { mkdir -p .bundle; printf -- 'BUNDLE_SSL_VERIFY_MODE: "0"\n' >>.bundle/config; }
+for caller in $CALLERS; do
+  fresh "off-$caller"; prepare "$caller"; project_off; try "${COMMAND[@]}"; without=$(requests_seen)
+  fresh "on-$caller"; prepare "$caller"; project_off; try "$POC/bin/policy-exec" "$AUTHENTICATED" "${COMMAND[@]}"
+  printf '%-17s without: requests=%-3s with: exit=%s requests=%s\n' "$caller" "$without" "$status" "$(requests_seen)"
+  refused || { echo "FAIL: verification was weakened for $caller"; cat /tmp/out; failures=$((failures + 1)); }
+done
+export SSL_CERT_FILE=$FIX/ca.pem
+start_server X25519
+
 echo "--- trace only, with a password in the source URL"
 fresh observe
 printf 'source "https://user:s3cretpw@rubygems.org"\ngem "pocdep"\n' >Gemfile
@@ -111,6 +125,7 @@ fresh refusal
 printf 'source "https://user:s3cretpw@rubygems.org"\ngem "pocdep"\n' >Gemfile
 "$POC/bin/policy-exec" "$REQUIRE" bundle install >/tmp/out 2>&1
 grep '\[tls-policy\]' /tmp/out
+expect "no bug report template" test "$(grep -c 'ERROR REPORT' /tmp/out)" = 0
 ! grep -q s3cretpw /tmp/out || { echo "FAIL: password printed"; failures=$((failures + 1)); }
 
 finish

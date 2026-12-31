@@ -57,13 +57,14 @@ module PocEntry
       if (rule = policy["key_exchange"])
         group = observed["group"]
         found = group && rule["allowed_groups"].any? { |g| g.casecmp?(group) }
-        original = observed["resumed"] && observed["tls_version"] == "TLSv1.2"
-        checks << check("key_exchange", rule, group, found, original)
+        # TLS 1.3 resumption still exchanges keys; TLS 1.2 does not.
+        resumed = observed["resumed"] && observed["tls_version"] != "TLSv1.3"
+        checks << check("key_exchange", rule, group, found, origin(observed, resumed))
       end
       if (rule = policy["certificate_signature"])
         oid = observed["leaf_signature_oid"]
         found = oid && rule["allowed_algorithms"].include?(oid)
-        checks << check("certificate_signature", rule, oid, found, observed["resumed"])
+        checks << check("certificate_signature", rule, oid, found, origin(observed, observed["resumed"]))
       end
       { "version" => 1, "decision" => checks.any? { |c| c["action"] == "reject" } ? "reject" : "allow",
         "checks" => checks }
@@ -74,10 +75,16 @@ module PocEntry
       action = required?(policy) ? "reject" : "report"
       rule = { "on_mismatch" => action, "on_unavailable" => action }
       seen = value unless value == "unavailable"
-      check("authentication", rule, seen, value == "verified", observed["resumed"])
+      check("authentication", rule, seen, value == "verified", origin(observed, observed["resumed"]))
     end
 
-    def check(name, rule, seen, found, original)
+    def origin(observed, from_original)
+      return "unknown" if observed["resumed"].nil?
+
+      from_original ? "original_handshake" : "this_handshake"
+    end
+
+    def check(name, rule, seen, found, observed_in)
       status = if seen.nil? then "unavailable"
                else found ? "match" : "mismatch"
                end
@@ -85,7 +92,7 @@ module PocEntry
       reason = { "match" => "allowed", "mismatch" => "observed value is not allowed",
                  "unavailable" => "this runtime gave no observation" }.fetch(status)
       { "rule" => name, "status" => status, "observed" => Array(seen), "action" => action, "reason" => reason,
-        "observed_in" => original ? "original_handshake" : "this_handshake" }
+        "observed_in" => observed_in }
     end
   end
 end

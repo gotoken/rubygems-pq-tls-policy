@@ -28,7 +28,7 @@ expect "--disable-gems, RubyGems required later: still checked" refused
 echo "--- resolution under concurrency"
 cat >/tmp/threads.rb <<'RUBY'
 require "rubygems/remote_fetcher"
-8.times.map { Thread.new { Gem::RemoteFetcher.new.fetch_path("https://rubygems.org/versions") rescue nil } }.each(&:join)
+8.times.map { Thread.new { Gem::RemoteFetcher.new.fetch_path("https://rubygems.org/versions") rescue SecurityError, StandardError } }.each(&:join)
 RUBY
 for policy in /tmp/broken.json $REQUIRE; do
   try env RUBYGEMS_TLS_POLICY=$policy ruby "$BOOT" /tmp/threads.rb
@@ -82,7 +82,7 @@ library "explicit requirement" refused "$fetch"
 library "fork inherits it" refused "Process.wait(fork { $fetch })"
 library "NOT carried to a subprocess" sent "system(RbConfig.ruby, '/tmp/fetch.rb')"
 library "NOT carried across exec" sent "exec(RbConfig.ruby, '/tmp/fetch.rb')"
-library "a rejected connection can be rescued" refused "begin; $fetch; rescue SystemExit, StandardError => e; warn 'rescued ' + e.class.name; end"
+library "a rejected connection can be rescued" refused "begin; $fetch; rescue SystemExit, SecurityError, StandardError => e; warn 'rescued ' + e.class.name; end"
 grep ^rescued /tmp/out
 library "requirement added after a pooled connection exists" refused "$fetch"
 printf 'require "rubygems/remote_fetcher"\nrequire "%s"\nf = -> { Gem::RemoteFetcher.fetcher.fetch_path("https://rubygems.org/versions") }\nf.call\n%s\nf.call\n' "$POC/lib/poc_entry" "${use#*; }" >app.rb
