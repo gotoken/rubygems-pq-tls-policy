@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
 # Loaded with RUBYOPT=-r, before RubyGems' CLI, Bundler or project code runs.
-require_relative "../poc_entry"
-PocEntry.configure!
+# A stand-in for the `gem` and `bundle` executables doing this themselves.
+require_relative "application"
+PocEntry::Application.start

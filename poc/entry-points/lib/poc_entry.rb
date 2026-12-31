@@ -1,37 +1,27 @@
 # frozen_string_literal: true
 
-require_relative "poc_entry/sources"
+require_relative "poc_entry/gate"
 
-# Application layer of the PoC. It hands policy data to the client; #28 replaces
-# StubClient with the real consumer.
+# LIBRARY side of the PoC: a caller supplies declarative requirements as data.
+# Nothing here reads environment variables or configuration files; choosing
+# those belongs to the applications (poc_entry/application.rb).
 module PocEntry
+  class Unusable < StandardError; end
   class Unsupported < StandardError; end
+
+  Entry = Struct.new(:origin, :policy)
 
   module_function
 
-  # Explicit caller argument, for a library. +policy+ is a plain Hash. It is
-  # added to the configured policies and cannot relax them.
+  # +policy+ is a plain Hash in the poc/policy-format. It is added to whatever
+  # is already required and cannot relax it.
   def use(policy, origin: "caller")
+    require_relative "poc_entry/policy"
     reason = Policy.invalid_reason(policy)
-    raise Sources::Unusable, "#{origin}: #{reason}" if reason
+    raise Unusable, "#{origin}: #{reason}" if reason
 
-    deliver([Sources::Entry.new(origin, policy.dup.freeze)])
-  end
-
-  # Selects the configured policies. Without one, nothing further is loaded.
-  def configure(**options)
-    entries, warnings = Sources.resolve(**options)
-    warnings.each { |message| warn "[tls-policy] #{message}" }
-    deliver(entries) unless entries.empty?
-    entries
-  end
-
-  # For processes where an exception could be swallowed: exit instead.
-  def configure!
-    configure
-    Client.exit_on_reject = true if defined?(Client)
-  rescue Sources::Unusable, Unsupported => e
-    abort "[tls-policy] refused before connecting: #{e.message}"
+    deliver([Entry.new(origin, policy.dup.freeze)])
+    Gate.arm
   end
 
   # The #28 consumer when RubyGems has it, otherwise the stand-in.
@@ -45,14 +35,17 @@ module PocEntry
     StubClient
   end
 
-  # A runtime without the client cannot check anything. Refuse if any policy
+  # A runtime without a client cannot check anything. Refuse if any policy
   # requires it, and say so otherwise.
   def deliver(entries, client: method(:client))
-    client.call.add(entries)
+    require_relative "poc_entry/policy"
+    required = entries.any? { |entry| Policy.required?(entry.policy) }
+    chosen = client.call
+    chosen.add(entries)
+    Gate.client = chosen
+    Gate.required ||= required
   rescue LoadError
-    if entries.any? { |entry| Policy.rejects?(entry.policy) }
-      raise Unsupported, "this RubyGems has no client that can apply the policy"
-    end
+    raise Unsupported, "this RubyGems has no client that can apply the policy" if required
 
     warn "[tls-policy] this RubyGems cannot observe connections; nothing is reported"
   end

@@ -57,6 +57,16 @@ plugin = Gem::Specification.new do |s|
   s.files = ["plugins.rb"]
 end
 Dir.chdir("#{out}/src") { FileUtils.mv(Gem::Package.build(plugin, true), "#{repo}/gems/pocplug-1.0.0.gem") }
+# Another version of a default gem, for the activation conflict test.
+File.write("#{out}/src/lib/json.rb", "module JSON; VERSION = '99.0.0'; end\n")
+json = Gem::Specification.new do |s|
+  s.name = "json"
+  s.version = "99.0.0"
+  s.summary = "fixture json"
+  s.authors = ["fixture"]
+  s.files = ["lib/json.rb"]
+end
+Dir.chdir("#{out}/src") { FileUtils.mv(Gem::Package.build(json, true), "#{repo}/gems/json-99.0.0.gem") }
 ARGV.drop(1).each { |gem| FileUtils.cp(gem, "#{repo}/gems/") }
 
 specs = Dir["#{repo}/gems/*.gem"].sort.map { |path| [path, Gem::Package.new(path).spec] }
