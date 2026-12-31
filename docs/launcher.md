@@ -3,7 +3,7 @@
 Loaded as a RubyGems plugin, the policy can start after Bundler has begun to
 fetch, and Bundler can recover from a rejected connection and still exit 0.
 `pq-bundle` and the binstub put the policy in place before Bundler is loaded.
-Tested on Ruby 4.1.0 with RubyGems and Bundler 4.1.4; see Limits for the rest.
+Tested on Ruby 4.1.0 with RubyGems 4.1.4 and Bundler 2.5.7 to 4.1.4; see Limits for the rest.
 
 ## Usage
 
@@ -43,17 +43,26 @@ With a policy configured:
   missing file, any other error), the command stops with a nonzero status
   before Bundler is loaded. It never continues without the policy. A trace
   variable alone enforces nothing, so there an unsupported runtime only warns.
+- A connection that fails a check is closed before any request is sent on it.
 - After the first policy failure every further connection in the process is
-  refused before it is opened, and the command exits nonzero even if Bundler
-  recovered from the error. The failure is printed once at the end. A nonzero
-  status that Bundler chose is kept.
+  refused before it is opened, and every further request on a connection that
+  was already open is refused before it is sent. The command exits nonzero
+  even if Bundler recovered from the error. The failure is printed once at the
+  end. A nonzero status that Bundler chose is kept.
+- A plain HTTP connection to a gem server, a connection whose certificate or
+  hostname verification is off, and a Bundler outside the tested range are
+  policy failures like any other under a required policy.
 - A policy error is printed as one line, not in Bundler's issue template.
-- A Bundler older than 2.5.7 fetches metadata with a different HTTP client,
-  which is never patched. Under a required policy such a Bundler is refused
-  when the lockfile, `BUNDLER_VERSION` or the load path selects it, also right
-  after Bundler installed it. The version that is actually loaded is checked
-  before its command line starts. When only observing, it runs with a warning
-  that its metadata connections are not reported.
+- The supported Bundler range is 2.5.7 to 4.1.4 (`BundlerSupport` in
+  `lib/rubygems_pq_tls_policy/bundler_support.rb`). An older Bundler fetches
+  metadata with a different HTTP client, which is never patched. Under a
+  required policy a Bundler outside the range is refused when the lockfile,
+  `BUNDLER_VERSION` or the load path selects it, also right after Bundler
+  installed it. The version that is actually loaded is checked before its
+  command line starts. When only observing, it runs with a warning.
+- `RUBYGEMS_GEM_SERVER_TLS_ALLOW_UNTESTED_BUNDLER=VERSION` lets exactly that
+  newer version run under a required policy, with a warning. It is
+  unsupported and never admits an older Bundler.
 - The binstub stops with a nonzero status if the gem or its launcher is
   missing. It does not fall back to another `bundle`.
 
@@ -68,8 +77,14 @@ With a policy configured:
   the README. With the binstub directory first in `PATH`, a child `bundle`
   runs through the binstub, but reads the policy from its own environment: if
   a Gemfile removed the variables, such a child runs without the policy.
-- An `http://` source is not TLS, so the policy does not apply to it. The
-  connection is made, with one warning per host.
+- What "after a policy failure" does not cover: a request that another
+  thread had already sent keeps its response, and data already received is
+  not taken back. Only `Gem::Net::HTTP` is guarded; see the first limit.
+- When only observing, an `http://` source is used, with one warning per host.
+- With the policy in place before Bundler 2.5.0 to 2.5.6 on RubyGems 3.5.7 or
+  newer, gem downloads fail with `Bad response OK 200`, also when only
+  observing: that Bundler replaces `Gem::Net` after RubyGems set up its
+  connections. Use Bundler 2.5.7 or newer.
 - A program started with `ruby` does not pass through either entry point, so
   `bundler/inline`, `require "bundler/setup"` with auto-install and its own
   use of `Gem::RemoteFetcher` get only the plugin; preload it as in the README.
@@ -85,7 +100,8 @@ With a policy configured:
   in-process. They only act after a policy failure, where they exit instead.
 - After a policy failure Bundler's own error output is off for the rest of the
   process; a later unrelated error is reported by its class name only.
-- A Bundler newer than 4.1 runs with a warning. RubyGems older than 3.5 is
+- RubyGems itself is not range-checked: a RubyGems newer than 4.1.4 runs
+  without a warning, also under `gem` commands. RubyGems older than 3.5 is
   refused under a required policy. That case and Windows are untested.
 
 ## Verifying

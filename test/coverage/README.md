@@ -65,6 +65,25 @@ certificate, the noncompliant one an EC certificate.
 - `old-bundler-*`: either covered as above, or refused with a message and no
   unreported handshake.
 
+## Boundary scenarios
+
+Their servers are compliant in the only variant they run (listed as
+`noncompliant`, the variant a required policy must reject).
+
+| scenario | under `enforce` | under `observe`, `trace-cert` |
+|---|---|---|
+| `plain-http-source`, `plain-http-mirror` (Bundler), `plain-http-gem-install`, `plain-http-gem-fetch` | fails with the plain HTTP message; the port 80 listener of the fixture sees no TCP connection | succeeds over plain HTTP; one warning per host |
+| `verify-none-bundler-env` (`BUNDLE_SSL_VERIFY_MODE=0`), `verify-none-project-config` (the project's `.bundle/config`), `verify-none-gemrc` | fails with the authentication message; no request and no `authenticated=true` | succeeds; `authenticated=false` is reported |
+| `combined-policies` (both required; the noncompliant server fails both) | one error naming both checks, both trace lines, no request | not run |
+| `bundler-2.5.7`, `bundler-2.5.23`, `bundler-2.6.9`, `bundler-4.0.26`, `launcher-bundler-2.7`, `version-switch` (4.1.3) | as any other run | as any other run |
+| `old-bundler-2.5.6` | refused before any connection by `pq-bundle` and the binstub | not run: its downloads fail when the policy is loaded first |
+| `untested-bundler` (Bundler 4.1.3 renumbered 4.99.0) | refused before any connection | succeeds with one warning |
+| `untested-bundler-allowed` (the same, with the override) | as any other run, with one warning | succeeds with one warning |
+
+Bundler's `ssl_verify_mode` applies to its own metadata connections; gem
+downloads go through RubyGems and stay verified, so an observing run reports
+both `authenticated=false` and `authenticated=true`.
+
 ## Known gap
 
 Bundler older than 2.5.0 fetches metadata outside the check. Under `observe`
@@ -134,19 +153,47 @@ the listed outcome. Add a new scenario to that list.
   throwaway CA.
 - `scenarios.rb`: scenario definitions.
 
+## What the results mean
+
+Tested combinations are the rows and columns of
+[results/matrix.md](results/matrix.md): the scenarios here, on
+`ruby:4.1.0-trixie` (RubyGems 4.1.4, OpenSSL 3.5), per entry point and policy
+mode. Nothing else is implied by a `pass`.
+
+Known gaps, which the matrix shows as `known gap` or as a failing plugin
+column:
+
+- Bundler older than 2.5.7 when only observing (see above).
+- Plugin auto-loading and `RUBYOPT` preloading do not fail a command when
+  Bundler recovers from a rejected connection, and auto-loading starts after
+  Bundler began to fetch. Only `pq-bundle` and the binstub close these.
+
+Out of scope, never checked by any entry point: connections that are not made
+through RubyGems' HTTP client (the application's own `::Net::HTTP` and OpenSSL
+use, `git`, extension builds, child processes).
+
 ## Limits
 
 - Without `local_port` in the trace, connections to one host are
   interchangeable: a missing and a duplicate report cancel out.
+- A scenario result does not show which connection a client line belongs to
+  beyond `local_port`; request counts come from the server only.
+
 Not tested at all:
 
-- certificate signature scopes other than `leaf`
-- HTTP and HTTPS proxies, mirrors, client certificates, custom CA settings
-- HTTP sources, git sources, Bundler plugins, multiple sources in one Gemfile
-- `gem fetch`, `gem update`, `gem update --system`, `gem yank`, `gem owner`,
+- certificate signature scopes other than `leaf` (see
+  `script/cert-signature-integration`)
+- HTTPS through a proxy, client certificates, custom CA settings other than
+  `SSL_CERT_FILE` (a CONNECT proxy is in `test/enforcement_test.rb`)
+- redirects to plain HTTP, which RubyGems refuses itself (also there)
+- git sources, Bundler plugins, multiple sources in one Gemfile
+- `gem update`, `gem update --system`, `gem yank`, `gem owner`,
   `gem signin`, `bundle add`, `bundle cache`, `bundle plugin install`
 - resumed TLS sessions, IPv6, HTTP keep-alive timeouts
 - redirects or retries of pushes
 - a dropped connection other than the first request of a run
 - embedded use through the launcher or binstub, which only replace `bundle`
 - the binstub found through `PATH`; it is run by its full path
+- Bundler 2.5.8 to 2.5.22, 2.6.0 to 2.6.8, 2.7.0, 2.7.1, 4.0.x other than
+  4.0.26 and 4.1.0 to 4.1.2 under these scenarios, and every runtime other
+  than the image above

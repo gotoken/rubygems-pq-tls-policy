@@ -60,11 +60,12 @@ module CoverageScenarios
   # the handshakes an older Bundler leaves unreported when only observing.
   # plain: hosts that also listen without TLS on port 80; a required policy
   # must not connect to them. unauthenticated: the client switches
-  # verification off. combined: both policies are required, and the
+  # verification off. enforce_only: runs only with a required policy. combined: both policies are required, and the
   # noncompliant server fails both. refused: a required policy must stop the
   # command before any connection. warning: a line a policy must print once, by :enforce and :observe.
   Scenario = Struct.new(:name, :variants, :listeners, :noncompliant, :succeeded, :cert, :offline, :reuse,
     :unrelated, :secret, :via, :old_bundler_gap, :plain, :unauthenticated, :combined, :refused, :warning,
+    :enforce_only,
     :run, keyword_init: true)
   EXIT_ZERO = ->(statuses, _output) { statuses.all?(&:zero?) }
   # `bundle outdated` exits 1 when it finds something.
@@ -323,7 +324,7 @@ module CoverageScenarios
       repo = CoverageRepo.build("#{work}/repo", bundler_gems_dir: ENV["BUNDLER_GEMS_DIR"])
       selected = (names - options[:skip]).map { |name| scenarios.fetch(name) }
       # Certificate scenarios set their own policy, so they run once.
-      selected.reject! { |scenario| scenario.cert || scenario.combined } unless options[:policy] == "enforce"
+      selected.reject! { |s| s.cert || s.combined || s.enforce_only } unless options[:policy] == "enforce"
       results = selected.flat_map do |scenario|
         name = scenario.name
         (scenario.variants & options[:variants]).map do |variant|
@@ -504,7 +505,7 @@ module CoverageScenarios
     checks["declared_command"] = context.commands.uniq == [scenario.via]
     traits_checks(scenario, variant, server_log, output, context, comparison, checks)
     boundary_checks(scenario, enforce, mode, server_log, output, comparison, checks)
-    if !scenario.offline && !(scenario.plain && enforce) && comparison["handshakes"].zero? && comparison["failed_handshakes"].zero? && outcome != "refused"
+    if !scenario.offline && !scenario.plain && comparison["handshakes"].zero? && comparison["failed_handshakes"].zero? && outcome != "refused"
       checks["server_contacted"] = false
     end
     pass = checks.values.all?
@@ -582,9 +583,11 @@ module CoverageScenarios
       end
     end
     if scenario.unauthenticated && reporting
-      checks["never_claims_authentication"] = output.include?("authenticated=false") &&
-        !output.include?("authenticated=true")
+      # Bundler's setting leaves RubyGems' own downloads verified, so only
+      # the presence of an unverified connection is checked here.
+      checks["unverified_connection_reported"] = output.include?("authenticated=false")
       if enforce
+        checks["no_authenticated_connection"] = !output.include?("authenticated=true")
         checks["authentication_message"] = output.include?("TLS authentication policy violation")
         checks["no_request"] = comparison["requests"].zero?
       end

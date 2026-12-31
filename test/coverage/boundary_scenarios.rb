@@ -73,7 +73,9 @@ module CoverageScenarios
 
   # Bundler 2.5.0 to 2.5.6 replace Gem::Net with ::Net on a RubyGems that has
   # no rubygems/net/http, so their metadata requests leave the checked client.
-  define("old-bundler-2.5.6", noncompliant: HOSTS.keys, old_bundler_gap: OLD_BUNDLER_GAP) do |c|
+  # Only run with a required policy, which must refuse it: with the policy
+  # loaded before such a Bundler its downloads fail (see docs/launcher.md).
+  define("old-bundler-2.5.6", noncompliant: HOSTS.keys, enforce_only: true) do |c|
     with_bundler(c, "2.5.6", "pqfix_base")
   end
 

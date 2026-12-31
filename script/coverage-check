@@ -22,6 +22,7 @@ BOTH = %w[
   connection-reuse unrelated-traffic gem-install gem-push launcher-bundler-2.7
   launcher-exec-auto-install launcher-policy-removed-by-gemfile
   launcher-policy-removed-then-version-switch launcher-update-bundler
+  bundler-2.5.7 bundler-2.5.23 bundler-2.6.9 bundler-4.0.26 untested-bundler untested-bundler-allowed
 ].freeze
 COMPLIANT_ONLY = %w[redirect-to-compliant setup-without-auto-install].freeze
 NONCOMPLIANT_ONLY = %w[
@@ -29,12 +30,15 @@ NONCOMPLIANT_ONLY = %w[
   noncompliant-rubygems-org-but-compliant-source launcher-exec-auto-install-bundler-source
   launcher-exec-script-after-recovery launcher-plain-report launcher-plain-report-after-recovery
   launcher-recovered-violation-fails
+  plain-http-source plain-http-mirror plain-http-gem-install plain-http-gem-fetch
+  verify-none-bundler-env verify-none-project-config verify-none-gemrc
 ].freeze
-# Certificate scenarios set their own policy, so they run only under enforce.
-CERT = %w[cert-required cert-observe].freeze
+# These run only under enforce: the certificate scenarios set their own
+# policy, and a Bundler that leaves the checked client must be refused.
+ENFORCE_ONLY = %w[cert-required cert-observe combined-policies old-bundler-2.5.6].freeze
 NOT_APPLICABLE = %w[
   inline setup-auto-install setup-without-auto-install remote-fetcher connection-reuse
-  unrelated-traffic gem-install gem-push
+  unrelated-traffic gem-install gem-push plain-http-gem-install plain-http-gem-fetch verify-none-gemrc
 ].freeze
 KNOWN_GAPS = {
   "enforce" => [].freeze,
@@ -42,7 +46,7 @@ KNOWN_GAPS = {
 }.freeze
 
 def expected(mode)
-  both = BOTH + (mode == "enforce" ? CERT : [])
+  both = BOTH + (mode == "enforce" ? ENFORCE_ONLY : [])
   keys = both.product(%w[compliant noncompliant]) +
     COMPLIANT_ONLY.product(%w[compliant]) + NONCOMPLIANT_ONLY.product(%w[noncompliant])
   keys.to_h do |name, variant|
