@@ -2,6 +2,7 @@
 
 require_relative "test_helper"
 
+require "openssl"
 require "rbconfig"
 require "tempfile"
 
@@ -126,6 +127,36 @@ class InstallTest < Minitest::Test
     RUBY
 
     assert_equal "ok\n", out
+  end
+
+  def test_trace_only_reports_a_real_tls_connection_and_lets_it_through
+    env = { "RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_TRACE" => "1" }
+    err = run_ruby(env, <<~RUBY, stream: :err)
+      abort "SKIP" unless vendored?
+      Gem::PqTlsPolicy.install_if_enabled or abort "not installed"
+      port, cert, thread = serve(true)
+      abort "request failed" unless get(port, cert) == "ok"
+      thread.join
+    RUBY
+
+    group = OpenSSL::SSL::SSLSocket.method_defined?(:group) ? 'group="' : "group=unobservable"
+    assert_includes err, group
+  end
+
+  def test_invalid_policy_aborts_even_with_trace
+    env = {
+      "RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY" => "pqc_only",
+      "RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_TRACE" => "1"
+    }
+    out = run_ruby(env, <<~RUBY)
+      begin
+        Gem::PqTlsPolicy.install_if_enabled_for_plugin!
+      rescue SystemExit => e
+        p e.success?
+      end
+    RUBY
+
+    assert_equal "false\n", out
   end
 
   def test_https_pool_is_extended_without_vendored_net_http
@@ -259,6 +290,13 @@ class InstallTest < Minitest::Test
   def require_vendored_net_http
     return if run_ruby({}, "p !!vendored?") == "true\n"
 
+    skip_without_vendored_net_http
+  end
+
+  # Set where Gem::Net::HTTP is expected, so that losing it cannot pass as a skip.
+  def skip_without_vendored_net_http
+    flunk "no vendored Gem::Net::HTTP" if ENV["REQUIRE_VENDORED_NET_HTTP"] == "1"
+
     skip "no vendored Gem::Net::HTTP"
   end
 
@@ -297,7 +335,7 @@ class InstallTest < Minitest::Test
         success = system(clean.merge(env), RbConfig.ruby, "-I", LIB, "-e", PRELUDE + script,
           out: out.path, err: err.path)
         stderr = File.read(err.path)
-        skip "no vendored Gem::Net::HTTP" if !success && stderr.start_with?("SKIP")
+        skip_without_vendored_net_http if !success && stderr.start_with?("SKIP")
         assert success, stderr
         stream == :out ? File.read(out.path) : stderr
       end

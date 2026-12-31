@@ -22,6 +22,9 @@ module Gem
         first = !installed?
         warn_uncovered_bundler_requests if install_if_enabled && first
       rescue Error => e
+        # Nothing to enforce: lib/rubygems_plugin.rb warns and goes on.
+        raise if config.trace_only?
+
         abort "RubyGems PQ TLS policy failed to load: #{e.message} (#{e.class})"
       end
 
@@ -68,22 +71,14 @@ module Gem
 
         config.validate!
 
-        socket = net_http_ssl_socket(http)
-        group = socket&.respond_to?(:group) ? socket.group : nil
         hostname = http.respond_to?(:address) ? http.address : "unknown"
 
-        if config.trace?
-          warn "[rubygems:tls] host=#{hostname} version=#{safe_ssl_version(socket)} cipher=#{safe_cipher_name(socket)} group=#{group.inspect}"
+        checking(hostname, config.pq_required?) do
+          check_key_exchange_policy!(net_http_ssl_socket(http), hostname, config)
         end
-
-        if config.pq_required? && !allowed_group?(group, config.allowed_groups)
-          raise Gem::PqTlsPolicy::Violation,
-            "RubyGems gem-server TLS key exchange policy violation: " \
-            "host=#{hostname.inspect} used group=#{group.inspect}; " \
-            "allowed=#{config.allowed_groups.join(',')}"
+        checking(hostname, config.cert_signature_pq_required?) do
+          check_certificate_signature_policy!(net_http_ssl_socket(http), hostname, config)
         end
-
-        check_certificate_signature_policy!(socket, hostname, config)
 
         true
       end
@@ -163,6 +158,39 @@ module Gem
 
       private
 
+      # A failure to observe rejects the connection only where the policy is
+      # required. NotImplementedError is not a StandardError.
+      def checking(hostname, required)
+        yield
+      rescue Error
+        raise
+      rescue StandardError, NotImplementedError => e
+        message = "host=#{hostname.inspect} could not be checked: #{e.message} (#{e.class})"
+        raise Violation, "RubyGems gem-server TLS policy violation: #{message}" if required
+
+        warn "[rubygems:tls] warning: #{message}"
+      end
+
+      def check_key_exchange_policy!(socket, hostname, config)
+        return unless config.pq_required? || config.trace?
+
+        observable = socket.respond_to?(:group)
+        group = observable ? socket.group : nil
+
+        if config.trace?
+          # "unobservable": this runtime has no API. nil: the API reported none.
+          warn "[rubygems:tls] host=#{hostname} version=#{safe_ssl_version(socket)} " \
+            "cipher=#{safe_cipher_name(socket)} group=#{observable ? group.inspect : 'unobservable'}"
+        end
+
+        return unless config.pq_required? && !allowed_group?(group, config.allowed_groups)
+
+        raise Gem::PqTlsPolicy::Violation,
+          "RubyGems gem-server TLS key exchange policy violation: " \
+          "host=#{hostname.inspect} used group=#{group.inspect}; " \
+          "allowed=#{config.allowed_groups.join(',')}"
+      end
+
       # OpenSSL reports its own spelling ("x25519" but "X25519MLKEM768").
       def allowed_group?(group, allowed_groups)
         !group.nil? && allowed_groups.any? { |allowed| allowed.casecmp?(group) }
@@ -202,7 +230,7 @@ module Gem
       end
 
       def check_certificate_signature_policy!(socket, hostname, config)
-        return true unless config.cert_signature_enabled?
+        return true unless config.cert_signature_enabled? || config.cert_signature_trace?
 
         chain = peer_cert_chain(socket)
         verdict = Gem::PqTlsPolicy::CertificateSignature.evaluate(chain, config)

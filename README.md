@@ -1,6 +1,11 @@
 # rubygems-pq-tls-policy
 
-RubyGems plugin that checks negotiated TLS properties for RubyGems gem-server HTTPS connections when explicitly enabled.
+A RubyGems plugin for observing and enforcing post-quantum (PQ) TLS
+policies on HTTPS connections to gem servers.
+
+When explicitly enabled, it checks the negotiated TLS key exchange
+group and the signature algorithms used in the server's certificate
+chain. These checks can be configured independently.
 
 This repository is an experimental starting point for testing post-quantum TLS policy enforcement around RubyGems operations.
 
@@ -12,6 +17,8 @@ Observe negotiated TLS groups:
 RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_TRACE=1 \
   gem install rake
 ```
+
+A trace variable alone only observes: it rejects nothing. A runtime that cannot report the group prints `group=unobservable`, which is different from `group=nil` (the runtime reported no group).
 
 Require PQ TLS key exchange:
 
@@ -73,11 +80,13 @@ The plugin checks runtime capabilities when it is enabled, including the RubyGem
 If these capabilities are missing, the plugin fails closed before the requested RubyGems operation runs.
 
 The key exchange policy is not available on JRuby, because JRuby-OpenSSL does not expose the negotiated group.
+Tracing works there too: a key exchange trace prints `group=unobservable`.
 The certificate signature policy needs neither `SSLSocket#group` nor OpenSSL 3.5, and also works on JRuby.
 
 ## Configuration
 
-The plugin is disabled by default.
+The plugin is disabled by default. Setting a policy or a trace variable enables it.
+With trace variables only, it observes and never rejects a connection; if it cannot be set up, it prints a warning and the command continues.
 
 ```sh
 RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY=pq_required \
@@ -119,12 +128,12 @@ Supported environment variables:
 
 | Variable | Example | Meaning |
 |---|---|---|
-| `RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY` | `pq_required` | Enables policy enforcement. `default`, `off`, `disabled`, or unset disables it. |
+| `RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY` | `pq_required` | Enables policy enforcement. `default`, `off`, `disabled`, or unset disables enforcement. |
 | `RUBYGEMS_GEM_SERVER_TLS_ALLOWED_GROUPS` | `X25519MLKEM768` | Colon- or comma-separated list of allowed negotiated TLS groups. Names are not case-sensitive. |
 | `RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_POLICY` | `pq_observe` | Enables certificate signature observation or enforcement. `default`, `off`, `disabled`, or unset disables it. `pq_observe` only traces; `pq_required` rejects non-compliant chains. |
 | `RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_SCOPE` | `leaf` | Certificate signature check scope: `leaf`, `chain_any`, or `chain_all`. Defaults to `leaf`. |
-| `RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_TRACE` | `1` | Prints certificate signature policy observations. `pq_observe` also prints these observations. |
-| `RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_TRACE` | `1` | Prints observed TLS version, cipher, and negotiated group. |
+| `RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_TRACE` | `1` | Prints certificate signature observations, with or without a policy. `pq_observe` also prints these observations. |
+| `RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_TRACE` | `1` | Prints observed TLS version, cipher, and negotiated group (or `unobservable`), with or without a policy. |
 
 ### Certificate signature scope
 
@@ -193,8 +202,9 @@ A compliant connection prints trace output similar to:
 
 A non-compliant connection raises `Gem::PqTlsPolicy::Violation` before the RubyGems HTTP request proceeds. See "Certificate signature scope" for how certificate chains are interpreted.
 
-If the policy is enabled on an unsupported runtime, the RubyGems plugin entrypoint exits the `gem` command before the requested operation runs.
+If a policy variable is set and the plugin cannot be set up, for an unsupported runtime or any other error, the RubyGems plugin entrypoint exits the command before the requested operation runs.
 This is intentional because RubyGems treats ordinary plugin load exceptions as warnings and otherwise continues.
+It does not help if `rubygems_plugin.rb` itself cannot be parsed or read, or if RubyGems or Bundler never loads it.
 
 ## OpenSSL configuration
 
@@ -321,6 +331,7 @@ script/integration-docker
 ```
 
 This runs `script/integration` in the official `ruby:4.1.0-trixie` image, which currently provides Ruby 4.1.0 linked against OpenSSL 3.5.
+It sets `REQUIRE_BUNDLER_METADATA=1`, which makes the script fail instead of skipping the Bundler metadata checks; set it to `0` for an image whose Bundler is not covered.
 It also verifies that an installed plugin auto-load on `ruby:4.1.0-bookworm` fails closed before the requested `gem` operation runs.
 
 To use another image:
@@ -377,7 +388,7 @@ To check each runtime against its expected result:
 script/compatibility-docker
 ```
 
-Each policy must either install or fail with `Gem::PqTlsPolicy::UnsupportedRuntime`, as fixed for that runtime in the script. Any other result fails the probe.
+Each policy must either install or fail with `Gem::PqTlsPolicy::UnsupportedRuntime`, as fixed for that runtime in the script. Each runtime must also complete a request with only the key exchange trace set, printing the group or `group=unobservable`. Any other result fails the probe.
 
 To check some runtimes only, or to use different images:
 
