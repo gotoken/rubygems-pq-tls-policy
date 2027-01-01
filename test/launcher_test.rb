@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
+require "fileutils"
 require "open3"
 require "rbconfig"
 require "tmpdir"
@@ -204,6 +205,57 @@ class LauncherTest < Minitest::Test
     Dir.mktmpdir do |dir|
       File.write(File.join(dir, "bundler.rb"), "module Bundler; VERSION = #{version.dump}; end\nputs :fake_bundler_loaded\n")
       yield dir
+    end
+  end
+
+  # Bundler's own executable puts its lib before RUBYLIB, so a Bundler
+  # installed as a regular gem is the one stock `bundle` loads.
+  def test_selected_bundler_gem_wins_over_the_load_path_under_a_required_policy
+    assert_selected_bundler_runs(CERT_REQUIRED)
+  end
+
+  def test_selected_bundler_gem_wins_over_the_load_path_when_observing
+    assert_selected_bundler_runs(CERT_OBSERVE)
+  end
+
+  def assert_selected_bundler_runs(policy)
+    skip "this RubyGems has no Gem::Net::HTTP" unless guards_available?
+
+    with_fake_bundler("2.4.22") do |load_path|
+      with_installed_bundler("4.0.99") do |gem_path|
+        env = policy.merge("RUBYLIB" => load_path, "GEM_PATH" => gem_path)
+        out, err, status = run_ruby(env, Launcher::ENTRY, "_4.0.99_")
+
+        assert status.success?, err
+        assert_equal "ran 4.0.99\n", out
+        refute_includes err, "2.4.22"
+      end
+    end
+  end
+
+  # A GEM_PATH with a stand-in Bundler gem whose executable starts like
+  # Bundler's own.
+  def with_installed_bundler(version)
+    Dir.mktmpdir do |dir|
+      root = File.join(dir, "gems", "bundler-#{version}")
+      FileUtils.mkdir_p(["#{root}/exe", "#{root}/lib", "#{dir}/specifications"])
+      File.write("#{root}/lib/bundler.rb", "module Bundler; VERSION = #{version.dump}; end\n")
+      File.write("#{root}/exe/bundle", <<~'RUBY')
+        base_path = File.expand_path("../lib", __dir__)
+        $LOAD_PATH.unshift(base_path) if File.exist?(base_path)
+        require "bundler"
+        puts "ran #{Bundler::VERSION}"
+      RUBY
+      File.write("#{dir}/specifications/bundler-#{version}.gemspec", Gem::Specification.new do |spec|
+        spec.name = "bundler"
+        spec.version = version
+        spec.summary = "stand-in"
+        spec.authors = ["test"]
+        spec.files = ["exe/bundle", "lib/bundler.rb"]
+        spec.bindir = "exe"
+        spec.executables = ["bundle"]
+      end.to_ruby)
+      yield [dir, *Gem.path].join(File::PATH_SEPARATOR)
     end
   end
 

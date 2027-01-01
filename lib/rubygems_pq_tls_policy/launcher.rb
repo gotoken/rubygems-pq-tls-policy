@@ -193,10 +193,17 @@ module Gem
         # before this file runs. So load it and judge what is there, before
         # its command line starts.
         def check_loaded_bundler(requirement)
-          activate_bundler(requirement)
+          add_bundler_lib(activate_bundler(requirement))
           require "bundler"
           loaded = Gem::Version.new(::Bundler::VERSION)
           check_bundler(loaded, config) unless @checked_bundler == loaded
+        end
+
+        # What Bundler's own executable does before it requires "bundler": its
+        # lib goes first, ahead of RUBYLIB. A default gem has none there.
+        def add_bundler_lib(executable)
+          lib = File.expand_path("../lib", File.dirname(File.realpath(executable)))
+          $LOAD_PATH.unshift(lib) if File.exist?(lib)
         end
 
         def guard_connections(config)
