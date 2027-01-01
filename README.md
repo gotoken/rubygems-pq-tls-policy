@@ -176,7 +176,7 @@ When the version is judged:
 
 #### Tested and supported are not the same
 
-- **The full scenario suite ran on** Bundler 2.5.23, 2.6.9, 2.7.2, 4.0.26 and 4.1.4, and on RubyGems 3.5.23, 3.6.9, 3.7.2, 4.0.26 and 4.1.4. See [the results by version](test/coverage/results/versions.md). The runtime checks in CI also use the versions their images bundle.
+- **The full scenario suite ran on** Bundler 2.5.23, 2.6.9, 2.7.2, 4.0.26 and 4.1.4, and on RubyGems 3.5.23, 3.6.9, 3.7.2, 4.0.26 and 4.1.4. `pq-bundle` and the binstub ran enforcing and observing, with no failed scenario. The preloaded and autoloaded plugin ran enforcing; they have known failures, on these versions as on 4.1.4. See [the results by version](test/coverage/results/versions.md). The runtime checks in CI also use the versions their images bundle.
 - **Supported without that test:** older patches of those minors. Each final release of Bundler from 2.5.7 to 4.1.4 passed one comparison of a `bundle install` (`test/coverage/version_sweep.rb`). Other older patches of RubyGems did not run the scenarios.
 
 #### Updating this gem when RubyGems is refused

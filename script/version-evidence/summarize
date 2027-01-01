@@ -14,8 +14,10 @@ Dir["#{ARGV.fetch(0)}/*/*/results.jsonl"].sort.each do |file|
   count = results.map { |r| r["status"] }.tally
   failed = results.select { |r| r["status"] == "fail" }.group_by { |r| r["scenario"] }
     .map { |name, list| "#{name} (#{list.map { |r| r['variant'][0] }.join(',')})" }
+  # Known failures of the plugin entries are compared with the matrix below.
+  failed = { "see below" => [] } if run.start_with?("preload", "autoload")
   puts "| #{tag} | #{run.sub(/-(enforce|observe)$/, ' \1')} | " \
-    "#{['pass', 'known gap', 'n/a', 'fail'].map { |s| count.fetch(s, 0) }.join(' | ')} | #{failed.join(', ')} |"
+    "#{['pass', 'known gap', 'n/a', 'fail'].map { |s| count.fetch(s, 0) }.join(' | ')} | #{failed.is_a?(Hash) ? failed.keys.first : failed.join(', ')} |"
 end
 
 matrix = JSON.parse(File.read(File.expand_path("../../test/coverage/results/matrix.json", __dir__)))
