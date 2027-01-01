@@ -21,4 +21,4 @@ for v in 3.5.23 3.6.9 3.7.2 4.0.26; do
   image "rubygems-$v" "gem install --local --no-document /gems/rubygems-update-$v.gem && update_rubygems --no-document >/tmp/update.log && ruby /evidence-setup/install.rb rubygems"
 done
 # The stock pair, RubyGems and Bundler 4.1.4, with the marker only.
-image "stock-4.1.4" 'mkdir -p "$(ruby -e "puts RbConfig::CONFIG[%%q(sitelibdir)]")/rubygems/defaults" && cp /evidence-setup/marker.rb "$(ruby -e "puts RbConfig::CONFIG[%%q(sitelibdir)]")/rubygems/defaults/operating_system.rb"'
+image "stock-4.1.4" "ruby /evidence-setup/install.rb stock"
