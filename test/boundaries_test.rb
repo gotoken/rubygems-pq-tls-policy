@@ -65,6 +65,18 @@ class BoundariesTest < Minitest::Test
   BOTH_REQUIRED = { "KEY_EXCHANGE_POLICY" => "pq_required", "CERT_SIGNATURE_POLICY" => "pq_required" }.freeze
   BOTH_TRACED = { "KEY_EXCHANGE_TRACE" => "1", "CERT_SIGNATURE_TRACE" => "1" }.freeze
 
+  # As in a process started with ENV: permissions are read only then.
+  def started_with(env)
+    @start_env ||= Gem::PqTlsPolicy::START_ENV
+    Gem::PqTlsPolicy.send(:remove_const, :START_ENV)
+    Gem::PqTlsPolicy.const_set(:START_ENV, env)
+  end
+
+  def teardown
+    started_with(@start_env) if @start_env
+    super
+  end
+
   # Returns [error or nil, stderr, http].
   def connect(values, socket = Socket.new, **options)
     env = %w[KEY_EXCHANGE_POLICY KEY_EXCHANGE_TRACE ALLOWED_GROUPS CERT_SIGNATURE_POLICY CERT_SIGNATURE_SCOPE
@@ -72,6 +84,7 @@ class BoundariesTest < Minitest::Test
              ALLOW_UNTESTED_RUBYGEMS]
       .to_h { |name| [PREFIX + name, values[name]] }
     with_env(env) do
+      started_with(ENV.to_h)
       http = Gem::PqTlsPolicy.extend_net_http_connection!(HTTP.new(socket, **options))
       yield http if block_given?
       error = nil
