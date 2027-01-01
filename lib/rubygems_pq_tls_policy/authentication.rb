@@ -34,7 +34,7 @@ module Gem
         # A session first accepted without verification can be resumed with
         # verification on; only this result shows that the chain did not verify.
         result = socket.verify_result
-        return State.new("false", "certificate verification failed (verify_result=#{result})") unless result == VERIFIED
+        return State.new("false", "certificate verification failed, verify_result=#{result}") unless result == VERIFIED
 
         # A callback can accept a certificate that failed and clear the result.
         if foreign_callback?(context.verify_callback)
@@ -43,7 +43,7 @@ module Gem
 
         State.new("true", nil)
       rescue StandardError, NotImplementedError => e
-        State.new("unknown", "the verification state is not available (#{e.class})")
+        State.new("unknown", "the verification state is not available: #{e.class}")
       end
 
       # RubyGems installs a callback that reports a failure and returns the

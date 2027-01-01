@@ -153,10 +153,42 @@ class RuntimeProbeTest < Minitest::Test
 
   def test_a_crash_a_timeout_and_unreadable_output_fail
     assert_includes check("exit 3"), "exited with 3"
-    assert_includes check("Process.kill(:KILL, Process.pid)"), "failed (it exited with"
+    assert_includes check("Process.kill(:KILL, Process.pid)"), "failed: it exited with"
     assert_includes check("sleep 30", timeout: 1), "no answer in 1 seconds"
     assert_includes check('puts "nothing"'), "unreadable output"
     assert_includes check(%q(puts "rubygems_fetch\treached"; exit 1)), "exited with 1"
+  end
+
+  def test_a_timeout_stops_the_probes_children_and_leaves_no_directory
+    skip "needs /proc" unless File.directory?("/proc/self")
+
+    Dir.mktmpdir do |tmp|
+      old = ENV["TMPDIR"]
+      ENV["TMPDIR"] = tmp
+      problem = check(<<~RUBY, timeout: 15)
+        File.write(File.join(ARGV[1], "left"), "")
+        File.write(#{File.join(tmp, 'child').dump}, spawn("sleep", "60").to_s)
+        sleep 60
+      RUBY
+
+      assert_includes problem, "no answer in 15 seconds"
+      assert_empty Dir.glob("#{tmp}/pq-tls-probe-*")
+      stat = "/proc/#{File.read(File.join(tmp, 'child')).to_i}/stat"
+      sleep 0.2
+      # Gone, or only waiting to be reaped.
+      assert !File.exist?(stat) || File.read(stat)[/\) (\S)/, 1] == "Z", "the probe's child is still running"
+    ensure
+      ENV["TMPDIR"] = old
+    end
+  end
+
+  def test_without_a_writable_temporary_directory_the_probe_fails
+    script = 'require "rubygems_pq_tls_policy"; P = Gem::PqTlsPolicy::RuntimeProbe; ' \
+      'def P.usable?(_path); false; end; puts P.check(nil)'
+    output = IO.popen([RbConfig.ruby, "-I", File.expand_path("../lib", __dir__), "-e", script], &:read)
+
+    assert_includes output, "could not be checked"
+    assert_includes output, "failed: no writable temporary directory"
   end
 
   def test_the_probe_inherits_no_preload_policy_proxy_or_bundler_setting
@@ -184,5 +216,96 @@ class RuntimeProbeTest < Minitest::Test
     output = IO.popen([RbConfig.ruby, "-e", script, lib], err: %i[child out], &:read)
 
     assert_equal "nil\n", output
+  end
+end
+
+# What `gem` prints. Its command line drops the first " (...)" of an error.
+class GemCommandMessageTest < Minitest::Test
+  SCRIPT = <<~'RUBY'
+    require "rubygems/gem_runner"
+    require "rubygems_pq_tls_policy"
+    version, source = ARGV
+    Gem.send(:remove_const, :VERSION)
+    Gem.const_set(:VERSION, version)
+    Gem::PqTlsPolicy.install_hook!
+    Gem::GemRunner.new.run(["fetch", "probe", "--clear-sources", "--source", source])
+  RUBY
+
+  def gem_fetch(version, source: "https://probe.invalid")
+    skip "this RubyGems has no Gem::Net::HTTP" unless defined?(Gem::Net::HTTP)
+
+    env = ENV.keys.grep(/\A(RUBYGEMS_|BUNDLE|RUBY(OPT|LIB)\z)/).to_h { |name| [name, nil] }
+    env["RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY"] = "pq_required"
+    lib = File.expand_path("../lib", __dir__)
+    IO.popen([env, RbConfig.ruby, "-I", lib, "-e", SCRIPT, version, source], err: %i[child out], &:read)
+  end
+
+  def test_the_refusal_is_printed_whole
+    support = Gem::PqTlsPolicy::RubygemsSupport
+    { "4.99.0" => "RubyGems 4.99.0 is not tested with this policy; refusing",
+      "4.2.0.dev" => "RubyGems 4.2.0.dev is not tested with this policy, being a prerelease; refusing" }
+      .each do |version, start|
+      output = gem_fetch(version)
+
+      assert_includes output, start
+      assert_includes output, "Newest tested patches: 3.5.23, 3.6.9, 3.7.2, 4.0.26, 4.1.4."
+      assert_includes output, "set #{support.override_env}=#{version}; it is still probed."
+      assert_includes output, "unset the policy variables for that one command."
+    end
+  end
+
+  def test_the_probe_reason_is_printed_whole
+    output = gem_fetch("4.1.999")
+
+    assert_includes output, "RubyGems 4.1.999 is not tested with this policy and could not be checked: " \
+      "the probe of rubygems_fetch failed: it did not load the same versions; refusing"
+  end
+
+  def test_the_plain_http_refusal_is_printed_whole
+    output = gem_fetch(Gem::VERSION, source: "http://probe.invalid")
+
+    assert_includes output, 'host="probe.invalid" would be contacted without TLS; a required policy needs https'
+  end
+end
+
+class UncheckedMetadataWarningTest < Minitest::Test
+  WARNING = "[rubygems:tls] warning: Bundler metadata requests are not covered by this policy " \
+    "with this RubyGems/Bundler version.\n"
+
+  # Two connections with an old Bundler loaded. old_rubygems: as before 3.5.
+  def connect(policy, old_rubygems: false, before: "")
+    env = ENV.keys.grep(/\A(RUBYGEMS_|BUNDLE|RUBY(OPT|LIB)\z)/).to_h { |name| [name, nil] }
+    script = <<~RUBY
+      module Bundler; VERSION = "2.4.22"; end
+      require "rubygems/request"
+      require "rubygems_pq_tls_policy"
+      #{'def (Gem::PqTlsPolicy).vendored_net_http; end' if old_rubygems}
+      #{before}
+      2.times { Gem::PqTlsPolicy.before_connect!(Object.new) }
+    RUBY
+    lib = File.expand_path("../lib", __dir__)
+    IO.popen([env.merge(policy), RbConfig.ruby, "-I", lib, "-e", script], err: %i[child out], &:read)
+  end
+
+  OBSERVE = { "RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_TRACE" => "1" }.freeze
+  REQUIRED = { "RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY" => "pq_required" }.freeze
+
+  def test_observing_says_it_once
+    assert_equal WARNING, connect(OBSERVE)
+    assert_equal WARNING, connect(OBSERVE, before: "Gem::PqTlsPolicy.send(:warn_uncovered_bundler_requests)")
+  end
+
+  def test_old_rubygems_is_not_refused_and_says_it_once
+    assert_equal WARNING, connect(REQUIRED, old_rubygems: true)
+    assert_equal WARNING, connect(OBSERVE, old_rubygems: true)
+  end
+
+  def test_required_refuses_without_the_warning
+    skip "this RubyGems has no Gem::Net::HTTP" unless defined?(Gem::Net::HTTP)
+
+    output = connect(REQUIRED)
+
+    assert_includes output, "Bundler 2.4.22 is incompatible with this policy"
+    refute_includes output, WARNING
   end
 end

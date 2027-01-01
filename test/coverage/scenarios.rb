@@ -33,7 +33,7 @@ module CoverageScenarios
   NOTICE = "[rubygems:tls] pq-bundle: no TLS policy is configured; running Bundler without one."
   # What a client says when an older Bundler fetches metadata outside the hook.
   OLD_BUNDLER_WARNING = {
-    launcher: /\[rubygems:tls\] warning: Bundler 2\.\d+\.\d+ fetches gem metadata outside this policy \(Bundler 2\.5\.7 or newer on RubyGems 3\.5 or newer is needed\); its metadata connections are not reported\.\z/,
+    launcher: /\[rubygems:tls\] warning: Bundler 2\.\d+\.\d+ fetches gem metadata outside this policy; Bundler 2\.5\.7 or newer on RubyGems 3\.5 or newer is needed\. Its metadata connections are not reported\.\z/,
     plugin: /\[rubygems:tls\] warning: Bundler metadata requests are not covered by this policy with this RubyGems\/Bundler version\.\z/
   }.freeze
   # The only handshake that may go unreported then: [SNI, requests on it].

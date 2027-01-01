@@ -7,6 +7,7 @@
 # the override (FOOL_WITHOUT_OVERRIDE=1: as it would be in use). Run without network, fixture names mapped to loopback.
 
 require "json"
+require "tmpdir"
 require "fileutils"
 require_relative "launcher_scenarios"
 
@@ -22,7 +23,7 @@ variants.each do |variant|
   system(RbConfig.ruby, "#{__dir__}/patch_bundler.rb", source, variant, dir, out: "#{dir}/build.log", err: [:child, :out], exception: true)
   FileUtils.mv("#{dir}/bundler-4.1.5.gem", gems)
   probe = IO.popen([RbConfig.ruby, File.expand_path("../../lib/rubygems_pq_tls_policy/probe.rb", __dir__),
-    "--bundler", "#{dir}/src/lib"], err: "#{dir}/probe.err", &:read)
+    "--dir", Dir.mktmpdir, "--bundler", "#{dir}/src/lib"], err: "#{dir}/probe.err", &:read)
   puts "#{variant} PROBE #{probe.lines.map { |line| line.chomp.tr("\t", '=') }.join(' | ')}"
 
   full = variant == "net-http-gemspec"

@@ -120,7 +120,7 @@ module CoverageScenarios
   end
 
   pre = CoverageRepo::PRE_BUNDLER
-  define("prerelease-bundler", refused: true, warning: { observe: "#{not_tested(pre)} (a prerelease)" }) do |c|
+  define("prerelease-bundler", refused: true, warning: { observe: "#{not_tested(pre)}, being a prerelease" }) do |c|
     with_bundler(c, pre)
   end
 

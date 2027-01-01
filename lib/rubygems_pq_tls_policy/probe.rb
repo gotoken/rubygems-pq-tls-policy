@@ -3,7 +3,9 @@
 # Checks, without network, that the request paths of this RubyGems and of one
 # Bundler pass through the policy hook. A standalone program:
 #
-#   ruby probe.rb [--bundler LIBDIR]
+#   ruby probe.rb --dir DIR [--bundler LIBDIR]
+#
+# DIR is an empty scratch directory, which the caller makes and removes.
 #
 # It prints "name<TAB>value" lines. A path is "reached" when the hook was called and
 # no socket or name lookup was attempted; the hook raises before a connection
@@ -11,7 +13,6 @@
 # replaces methods of its own process only, so run it as a separate process.
 
 require "socket"
-require "tmpdir"
 
 module Gem
   module PqTlsPolicy
@@ -64,7 +65,7 @@ module Gem
           end
           return "reached" if !events.empty? && events.all?("hook")
 
-          events.find { |event| event != "hook" } || "no connection (#{outcome})"
+          events.find { |event| event != "hook" } || "no connection: #{outcome}"
         end
 
         def bundler_remote
@@ -100,7 +101,7 @@ module Gem
             names.each do |name|
               next unless target.method_defined?(name) || target.private_method_defined?(name)
 
-              define_method(name) { |*, **| Probe.stop!("opened a socket or resolved a name (#{name})") }
+              define_method(name) { |*, **| Probe.stop!("opened a socket or resolved a name with #{name}") }
             end
           end
           target.prepend(guard)
@@ -111,16 +112,17 @@ module Gem
 end
 
 if $PROGRAM_NAME == __FILE__
-  bundler_lib = ARGV[1] if ARGV[0] == "--bundler"
+  abort "usage: ruby probe.rb --dir DIR [--bundler LIBDIR]" unless ARGV[0] == "--dir" && ARGV[1]
+
+  dir = ARGV[1]
+  bundler_lib = ARGV[3] if ARGV[2] == "--bundler"
   # Nothing of the caller's configuration: no proxy, settings or gemrc.
   ENV.delete_if { |name, _| name.match?(/\A(BUNDLE|RUBYGEMS_GEM_SERVER_TLS_)|_proxy\z/i) }
-  Dir.mktmpdir("pq-tls-probe") do |dir|
-    ENV.update("HOME" => dir, "GEMRC" => File::NULL, "BUNDLE_USER_HOME" => "#{dir}/bundle",
-      "BUNDLE_GEMFILE" => "#{dir}/Gemfile", "BUNDLE_APP_CONFIG" => "#{dir}/.bundle")
-    File.write("#{dir}/Gemfile", "")
-    # What RubyGems or Bundler print while being probed goes to standard error.
-    report = $stdout.dup
-    $stdout.reopen($stderr)
-    Dir.chdir(dir) { Gem::PqTlsPolicy::Probe.run(bundler_lib).each { |name, value| report.puts "#{name}\t#{value}" } }
-  end
+  ENV.update("HOME" => dir, "GEMRC" => File::NULL, "BUNDLE_USER_HOME" => "#{dir}/bundle",
+    "BUNDLE_GEMFILE" => "#{dir}/Gemfile", "BUNDLE_APP_CONFIG" => "#{dir}/.bundle")
+  File.write("#{dir}/Gemfile", "")
+  # What RubyGems or Bundler print while being probed goes to standard error.
+  report = $stdout.dup
+  $stdout.reopen($stderr)
+  Dir.chdir(dir) { Gem::PqTlsPolicy::Probe.run(bundler_lib).each { |name, value| report.puts "#{name}\t#{value}" } }
 end

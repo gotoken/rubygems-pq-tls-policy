@@ -151,7 +151,7 @@ class BoundariesTest < Minitest::Test
   UNAUTHENTICATED = {
     "certificate verification is switched off" => { verify_mode: 0 },
     "certificate verification is switched off " => { verify_mode: nil },
-    "certificate verification failed (verify_result=18)" => { verify_result: 18 }
+    "certificate verification failed, verify_result=18" => { verify_result: 18 }
   }.freeze
 
   def test_unauthenticated_connection_is_a_violation_under_either_required_policy
@@ -198,7 +198,7 @@ class BoundariesTest < Minitest::Test
     error, err, = connect({ "CERT_SIGNATURE_POLICY" => "pq_required", "CERT_SIGNATURE_TRACE" => "1" }, socket)
 
     assert_includes err, " authenticated=unknown"
-    assert_includes error.message, "the verification state is not available (NotImplementedError)"
+    assert_includes error.message, "the verification state is not available: NotImplementedError"
   end
 
   def test_observation_continues_and_never_claims_authentication
@@ -255,8 +255,8 @@ class BoundariesTest < Minitest::Test
     assert_includes err, 'group="x25519"'
     assert_includes err, "cert_pq=false"
     assert_includes error.message, "failed 2 checks"
-    assert_includes error.message, '(1) RubyGems gem-server TLS key exchange policy violation: host="gems.test" used group="x25519"'
-    assert_includes error.message, "(2) RubyGems gem-server TLS certificate signature policy violation"
+    assert_includes error.message, '[1] RubyGems gem-server TLS key exchange policy violation: host="gems.test" used group="x25519"'
+    assert_includes error.message, "[2] RubyGems gem-server TLS certificate signature policy violation"
   end
 
   def test_one_failed_check_keeps_its_own_message_and_both_traces
@@ -276,7 +276,7 @@ class BoundariesTest < Minitest::Test
     error, err, = connect(BOTH_REQUIRED.merge(BOTH_TRACED), socket)
 
     assert_includes error.message, "failed 3 checks"
-    assert_includes error.message, "(1) RubyGems gem-server TLS authentication policy violation"
+    assert_includes error.message, "[1] RubyGems gem-server TLS authentication policy violation"
     assert_equal 2, err.scan(" authenticated=false").size
   end
 
@@ -293,11 +293,11 @@ class BoundariesTest < Minitest::Test
     first, err1, = connect(BOTH_REQUIRED.merge(BOTH_TRACED), broken_group)
     second, err2, = connect(BOTH_REQUIRED.merge(BOTH_TRACED), broken_cert)
 
-    assert_includes first.message, "(1) RubyGems gem-server TLS policy violation: host=\"gems.test\" could not be checked: no group (IOError)"
-    assert_includes first.message, "(2) RubyGems gem-server TLS certificate signature policy violation"
+    assert_includes first.message, "[1] RubyGems gem-server TLS policy violation: host=\"gems.test\" could not be checked: IOError: no group"
+    assert_includes first.message, "[2] RubyGems gem-server TLS certificate signature policy violation"
     assert_includes err1, "cert_pq=false"
-    assert_includes second.message, "(1) RubyGems gem-server TLS key exchange policy violation"
-    assert_includes second.message, "could not be checked: no certificate (IOError)"
+    assert_includes second.message, "[1] RubyGems gem-server TLS key exchange policy violation"
+    assert_includes second.message, "could not be checked: IOError: no certificate"
     assert_includes err2, 'group="x25519"'
   end
 

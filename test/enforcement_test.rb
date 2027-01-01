@@ -412,8 +412,8 @@ class EnforcementTest < Minitest::Test
     BODY
     skip "no SSLSocket#group" if err.start_with?("SKIP")
 
-    assert_includes out, "failed 2 checks: (1) RubyGems gem-server TLS key exchange policy violation", err
-    assert_includes out, "(2) RubyGems gem-server TLS certificate signature policy violation"
+    assert_includes out, "failed 2 checks: [1] RubyGems gem-server TLS key exchange policy violation", err
+    assert_includes out, "[2] RubyGems gem-server TLS certificate signature policy violation"
     assert_match(/group="[^"]+" authenticated=true/, err)
     assert_includes err, "cert_pq=false cert_signature_source=peer_cert authenticated=true"
     assert_includes out, 'events=["b:accept", "b:handshake"]'

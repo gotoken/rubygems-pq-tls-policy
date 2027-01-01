@@ -52,7 +52,7 @@ module Gem
           Launcher.record_failure(e)
           raise
         rescue StandardError, ScriptError => e
-          message = "connection could not be checked: #{e.message} (#{e.class})"
+          message = "connection could not be checked: #{e.class}: #{e.message}"
           unless Launcher.enforced?(config)
             say "#{PREFIX} warning: #{message}"
             return true
@@ -230,13 +230,15 @@ module Gem
         def check_bundler(version, config)
           @checked_bundler = version
           if BundlerSupport.status(version) == :too_old || !Gem::PqTlsPolicy.send(:vendored_net_http)
-            message = "Bundler #{version} fetches gem metadata outside this policy " \
-              "(Bundler #{BundlerSupport.min} or newer on RubyGems 3.5 or newer is needed)"
+            message = "Bundler #{version} fetches gem metadata outside this policy; " \
+              "Bundler #{BundlerSupport.min} or newer on RubyGems 3.5 or newer is needed"
             if enforced?(config)
               raise UnsupportedRuntime, "#{message}; refusing to run Bundler #{version} under a required policy"
             end
 
-            Gem::PqTlsPolicy.say "#{PREFIX} warning: #{message}; its metadata connections are not reported."
+            Gem::PqTlsPolicy.say "#{PREFIX} warning: #{message}. Its metadata connections are not reported."
+            # Said, so the check at a connection does not repeat it.
+            Gem::PqTlsPolicy.send(:once, :uncovered_bundler, true)
           else
             Gem::PqTlsPolicy.check_untested_bundler!(version, config)
           end

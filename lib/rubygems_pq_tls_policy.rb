@@ -136,7 +136,7 @@ module Gem
         raise Violation, failures.first if failures.size == 1
 
         raise Violation, "RubyGems gem-server TLS policy violation: host=#{hostname.inspect} failed " \
-          "#{failures.size} checks: #{failures.each_with_index.map { |failure, i| "(#{i + 1}) #{failure}" }.join(' ')}"
+          "#{failures.size} checks: #{failures.each_with_index.map { |failure, i| "[#{i + 1}] #{failure}" }.join(' ')}"
       end
 
       def validate_runtime!(config = self.config)
@@ -228,7 +228,7 @@ module Gem
       rescue Error
         raise
       rescue StandardError, NotImplementedError => e
-        message = "host=#{hostname.inspect} could not be checked: #{e.message} (#{e.class})"
+        message = "host=#{hostname.inspect} could not be checked: #{e.class}: #{e.message}"
         return "RubyGems gem-server TLS policy violation: #{message}" if required
 
         say "[rubygems:tls] warning: #{message}"
@@ -265,12 +265,16 @@ module Gem
           "allowed=#{config.allowed_groups.join(',')}"
       end
 
-      # The plugin judges Bundler here, which can be after it fetched. An older
-      # Bundler is only warned about when observing or on an old RubyGems; see
-      # warn_uncovered_bundler_requests.
+      # The plugin judges Bundler here, which can be after it fetched. It does
+      # not refuse an older Bundler when observing or on RubyGems older than
+      # 3.5, but says once that metadata requests are not checked.
       def check_loaded_bundler!(config)
         return unless defined?(::Bundler::VERSION)
-        return if BundlerSupport.status(::Bundler::VERSION) == :too_old && !(config.required? && vendored_net_http)
+
+        old = BundlerSupport.status(::Bundler::VERSION) == :too_old
+        refusing = config.required? && vendored_net_http
+        warn_uncovered_bundler! if !vendored_net_http || (old && !refusing)
+        return if old && !refusing
 
         check_untested_bundler!(::Bundler::VERSION, config,
           note: "Earlier requests of this Bundler may already have gone unchecked.")
@@ -281,7 +285,7 @@ module Gem
         host = http.address.to_s
         if config.required?
           raise Violation, "RubyGems gem-server TLS policy violation: " \
-            "host=#{host.inspect} would be contacted without TLS (http); a required policy needs https"
+            "host=#{host.inspect} would be contacted without TLS; a required policy needs https"
         end
 
         return unless once(:plain_http, host)
@@ -326,13 +330,19 @@ module Gem
           config.trace? || config.cert_signature_trace?
 
         if !vendored_net_http || BundlerSupport.status(Bundler::VERSION) == :too_old
-          say "[rubygems:tls] warning: Bundler metadata requests are not covered by " \
-            "this policy with this RubyGems/Bundler version."
+          warn_uncovered_bundler!
         elsif !Bundler.autoload?(:Fetcher) && Bundler.const_defined?(:Fetcher, false)
           say "[rubygems:tls] warning: Bundler was already fetching when this policy was " \
             "loaded, so metadata requests made before this point may not have been checked. " \
             "Preload the policy with RUBYOPT=-r#{File.expand_path('rubygems_plugin.rb', __dir__)}"
         end
+      end
+
+      def warn_uncovered_bundler!
+        return unless once(:uncovered_bundler, true)
+
+        say "[rubygems:tls] warning: Bundler metadata requests are not covered by " \
+          "this policy with this RubyGems/Bundler version."
       end
 
       def certificate_signature_failure(socket, hostname, config, authentication)

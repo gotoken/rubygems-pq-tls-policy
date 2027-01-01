@@ -382,7 +382,7 @@ class PolicyTest < Minitest::Test
     [RuntimeError, IOError, NotImplementedError].each do |type|
       err = observe({ "KEY_EXCHANGE_TRACE" => "1", "CERT_SIGNATURE_TRACE" => "1" }, BrokenSocket.new(type))
 
-      assert_includes err, "could not be checked: broken group (#{type})"
+      assert_includes err, "could not be checked: #{type}: broken group"
       # The other observation still happens.
       assert_includes err, "cert_pq=false"
     end
@@ -391,7 +391,7 @@ class PolicyTest < Minitest::Test
   def test_observation_failure_is_a_violation_under_pq_required
     error, = reject({ "KEY_EXCHANGE_POLICY" => "pq_required" }, BrokenSocket.new(IOError))
 
-    assert_includes error.message, "could not be checked: broken group (IOError)"
+    assert_includes error.message, "could not be checked: IOError: broken group"
   end
 
   def test_group_failure_under_certificate_only_requirement_keeps_the_certificate_check

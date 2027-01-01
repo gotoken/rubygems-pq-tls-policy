@@ -152,7 +152,7 @@ class LauncherTest < Minitest::Test
 
     assert_empty check_bundler("2.5.7", CERT_REQUIRED)
     assert_empty check_bundler("4.1.4", CERT_REQUIRED)
-    assert_includes check_bundler("4.2.0.dev", CERT_OBSERVE), "is not tested with this policy (a prerelease)"
+    assert_includes check_bundler("4.2.0.dev", CERT_OBSERVE), "is not tested with this policy, being a prerelease"
   end
 
   def test_newer_bundler_is_refused_under_a_required_policy
@@ -192,6 +192,65 @@ class LauncherTest < Minitest::Test
       assert_equal 1, status.exitstatus
       assert_includes err, "Bundler was not started"
     end
+  end
+
+  PERMISSIONS = [Gem::PqTlsPolicy::BundlerSupport, Gem::PqTlsPolicy::RubygemsSupport]
+    .map(&:override_env).freeze
+
+  # A Gemfile that sets both permissions, then the two checks and what an exec
+  # into another Bundler would see. The probe is left out.
+  GEMFILE_THEN_CHECK = <<~RUBY
+    require "bundler"
+    require "tempfile"
+    gemfile = Tempfile.new("Gemfile")
+    gemfile.write(#{PERMISSIONS.map { |name| "ENV[#{name.dump}] = '99.1.0'\n" }.join.dump})
+    gemfile.close
+    Bundler::Dsl.new.eval_gemfile(gemfile.path)
+    def (Gem::PqTlsPolicy::RuntimeProbe).problem; end
+    %i[check_untested_bundler! check_untested_rubygems!].each do |check|
+      Gem::PqTlsPolicy.send(check, Gem::Version.new("99.1.0"), Gem::PqTlsPolicy.config)
+    rescue Gem::PqTlsPolicy::Error => e
+      puts e.message
+    end
+    $stdout.flush
+    Bundler.with_original_env do
+      system(RbConfig.ruby, "-e", "p ENV.values_at(*ARGV)", *#{PERMISSIONS.inspect})
+    end
+  RUBY
+
+  def test_a_gemfile_cannot_allow_an_untested_version
+    out, err, status = run_prepared(CERT_REQUIRED.merge(PERMISSIONS.to_h { |n| [n, nil] }), GEMFILE_THEN_CHECK)
+
+    assert status.success?, err
+    assert_includes out, "Bundler 99.1.0 is not tested with this policy; refusing"
+    assert_includes out, "RubyGems 99.1.0 is not tested with this policy; refusing"
+    assert_includes out, "[nil, nil]"
+    refute_includes err, "It runs"
+  end
+
+  def test_the_caller_can_allow_an_untested_version
+    env = CERT_REQUIRED.merge(PERMISSIONS.to_h { |n| [n, "99.1.0"] })
+    out, err, status = run_prepared(env, GEMFILE_THEN_CHECK)
+
+    assert status.success?, err
+    assert_equal %(["99.1.0", "99.1.0"]\n), out
+    PERMISSIONS.each { |name| assert_includes err, "It runs because #{name}=99.1.0 is set" }
+  end
+
+  # The plugin can be loaded after the Gemfile ran. Bundler kept what was there
+  # before it.
+  def test_a_plugin_loaded_after_the_gemfile_takes_no_permission_from_it
+    skip "this RubyGems has no Gem::Net::HTTP" unless guards_available?
+
+    name = Gem::PqTlsPolicy::BundlerSupport.override_env
+    out, err, = run_ruby({ name => nil }, "-I", LIB, "-e", <<~RUBY)
+      require "bundler"
+      ENV[#{name.dump}] = "99.1.0"
+      require "rubygems_pq_tls_policy"
+      p Gem::PqTlsPolicy::BundlerSupport.override?("99.1.0")
+    RUBY
+
+    assert_equal "false\n", out, err
   end
 
   # A stand-in Bundler to put on the load path, as with RUBYLIB.

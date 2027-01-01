@@ -2,6 +2,11 @@
 
 module Gem
   module PqTlsPolicy
+    # What the caller set when this was loaded: a Gemfile, which runs later,
+    # grants nothing. A loaded Bundler keeps the environment from before it.
+    START_ENV = (defined?(::Bundler) && ::Bundler.respond_to?(:original_env) ?
+      ::Bundler.original_env : ENV.to_h).freeze
+
     # Which versions of RubyGems or Bundler a required policy runs with. The
     # one place to change when the tested versions change.
     class VersionSupport
@@ -35,12 +40,12 @@ module Gem
         version > newest ? :newer_patch : :supported
       end
 
-      def override?(version, env = ENV)
+      def override?(version, env = START_ENV)
         env[override_env].to_s == version.to_s
       end
 
       # True where a required policy decides by probing the loaded version.
-      def needs_probe?(version, env = ENV)
+      def needs_probe?(version, env = START_ENV)
         case status(version)
         when :newer_patch then true
         when :prerelease, :unlisted then override?(version, env)
@@ -52,7 +57,7 @@ module Gem
       # not run. The block is called only where needs_probe? and enforced, and
       # returns nil or why the version is not to be trusted. The override covers
       # a version that is not tested, never a failed probe or an incompatibility.
-      def check!(version, enforced, env = ENV, note: nil)
+      def check!(version, enforced, env = START_ENV, note: nil)
         state = status(version)
         return if state == :supported
 
@@ -63,13 +68,13 @@ module Gem
           return warning("#{message}; some requests may not be checked.", note)
         end
 
-        untested = "#{subject} is not tested with this policy#{' (a prerelease)' if state == :prerelease}"
-        tested = "newest tested patches: #{@tested.values.join(', ')}"
-        return warning("#{untested}; some requests may not be checked (#{tested}).", note) unless enforced
+        untested = "#{subject} is not tested with this policy#{', being a prerelease' if state == :prerelease}"
+        tested = "Newest tested patches: #{@tested.values.join(', ')}."
+        return warning("#{untested}; some requests may not be checked. #{tested}", note) unless enforced
 
         allowed = state != :newer_patch && override?(version, env)
         unless state == :newer_patch || allowed
-          refuse!("#{untested} (#{tested}); refusing to run it under a required policy. " \
+          refuse!("#{untested}; refusing to run it under a required policy. #{tested} " \
             "To try it, unsupported, set #{override_env}=#{version}; it is still probed.")
         end
 
