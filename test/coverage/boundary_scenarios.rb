@@ -89,18 +89,87 @@ module CoverageScenarios
     with_bundler(c, "2.5.6", "pqfix_base")
   end
 
-  # --- a Bundler newer than tested (see CoverageRepo.renumber_bundler)
+  # --- Bundler versions that are not tested (see CoverageRepo.renumber_bundlers)
 
-  NEWER = CoverageRepo::NEWER_BUNDLER
-  NEWER_WARNING = "warning: Bundler #{NEWER} is newer than the versions tested with this policy"
-
-  define("untested-bundler", refused: true, warning: { observe: NEWER_WARNING }) do |c|
-    with_bundler(c, NEWER)
+  def self.not_tested(version)
+    "warning: Bundler #{version} is not tested with this policy"
   end
 
-  define("untested-bundler-allowed", warning: { observe: NEWER_WARNING,
-    enforce: "because RUBYGEMS_GEM_SERVER_TLS_ALLOW_UNTESTED_BUNDLER=#{NEWER} is set" }) do |c|
-    c.env["RUBYGEMS_GEM_SERVER_TLS_ALLOW_UNTESTED_BUNDLER"] = NEWER
-    with_bundler(c, NEWER)
+  def self.allowed(version)
+    "It runs because RUBYGEMS_GEM_SERVER_TLS_ALLOW_UNTESTED_BUNDLER=#{version} is set: a probe"
+  end
+
+  def self.with_allowed_bundler(context, version)
+    context.env["RUBYGEMS_GEM_SERVER_TLS_ALLOW_UNTESTED_BUNDLER"] = version
+    with_bundler(context, version)
+  end
+
+  newer = CoverageRepo::NEWER_BUNDLER
+  define("untested-bundler", refused: true, warning: { observe: not_tested(newer) }) do |c|
+    with_bundler(c, newer)
+  end
+
+  define("untested-bundler-allowed", warning: { observe: not_tested(newer), enforce: allowed(newer) }) do |c|
+    with_allowed_bundler(c, newer)
+  end
+
+  patch = CoverageRepo::PATCH_BUNDLER
+  define("newer-patch-bundler", warning: { observe: not_tested(patch),
+    enforce: "#{not_tested(patch)}. It runs: a probe" }) do |c|
+    with_bundler(c, patch)
+  end
+
+  pre = CoverageRepo::PRE_BUNDLER
+  define("prerelease-bundler", refused: true, warning: { observe: "#{not_tested(pre)} (a prerelease)" }) do |c|
+    with_bundler(c, pre)
+  end
+
+  define("prerelease-bundler-allowed", warning: { observe: not_tested(pre), enforce: allowed(pre) }) do |c|
+    with_allowed_bundler(c, pre)
+  end
+
+  # Its metadata would leave the checked client, so the probe refuses it. The
+  # launcher probes before any connection; the plugin alone is too late.
+  outside = CoverageRepo::OUTSIDE_BUNDLER
+  define("newer-patch-bundler-outside", refused: true, enforce_only: true, warning: { enforce:
+    "Bundler #{outside} is incompatible with this policy: bundler_metadata does not reach the policy" }) do |c|
+    with_bundler(c, outside)
+  end
+
+  # --- RubyGems versions that are not tested: this RubyGems under another
+  # number, first on the load path.
+
+  def self.renumber_rubygems(context, version)
+    lib = File.dirname(::Gem.method(:ruby).source_location.first)
+    copy = "#{context.dir}/rubygems-#{version}"
+    FileUtils.mkdir_p(copy)
+    FileUtils.cp_r(["#{lib}/rubygems.rb", "#{lib}/rubygems"], copy)
+    source = File.read("#{copy}/rubygems.rb")
+    File.write("#{copy}/rubygems.rb", source.sub(/^(\s*VERSION = )"[^"]+"/) { "#{$1}#{version.dump}" })
+    context.env["RUBYLIB"] = copy
+  end
+
+  # Commands without a connection work whatever the version; `gem fetch` is the
+  # first to connect.
+  def self.with_rubygems(context, version)
+    renumber_rubygems(context, version)
+    context.gem("--version")
+    context.gem("list", "pq-tls")
+    context.gem("install", "--local", "--no-document", "#{context.repo}/gems/pqfix_base-1.0.0.gem")
+    raise "an offline command failed" unless context.statuses.all?(&:zero?)
+    raise "not renumbered" unless File.read(context.output).include?("\n#{version}\n")
+
+    context.gem("fetch", "pqfix_app", "--clear-sources", "--source", SOURCE)
+  end
+
+  define("untested-rubygems-gem-fetch", via: :gem, any_entry: true, refused: true,
+    warning: { observe: "warning: RubyGems 4.99.0 is not tested with this policy" }) do |c|
+    with_rubygems(c, "4.99.0")
+  end
+
+  define("newer-patch-rubygems-gem-fetch", via: :gem, any_entry: true, warning: {
+    observe: "warning: RubyGems 4.1.99 is not tested with this policy",
+    enforce: "warning: RubyGems 4.1.99 is not tested with this policy. It runs: a probe" }) do |c|
+    with_rubygems(c, "4.1.99")
   end
 end

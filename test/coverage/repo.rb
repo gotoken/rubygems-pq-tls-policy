@@ -2,6 +2,7 @@
 
 require "digest"
 require "fileutils"
+require "rbconfig"
 require "rubygems/package"
 require "zlib"
 
@@ -12,23 +13,38 @@ module CoverageRepo
     build_fixtures("#{dir}/gems", "#{dir}/src")
     FileUtils.cp(Dir["#{bundler_gems_dir}/bundler-*.gem"], "#{dir}/gems") if bundler_gems_dir
     index(dir)
-    renumber_bundler("#{dir}/gems", "#{dir}/src") if bundler_gems_dir
+    renumber_bundlers("#{dir}/gems", "#{dir}/src") if bundler_gems_dir
     dir
   end
 
+  # Untested versions of Bundler, each a released 4.1.x under another number:
+  # an unlisted minor, a newer patch, a prerelease, and a newer patch whose
+  # metadata requests leave the checked client (see patch_bundler.rb).
   NEWER_BUNDLER = "4.99.0"
+  PATCH_BUNDLER = "4.1.99"
+  PRE_BUNDLER = "4.1.99.rc1"
+  OUTSIDE_BUNDLER = "4.1.98"
 
-  # A Bundler newer than any tested one: a released Bundler under another
-  # version number. Built after the index, so no server offers it.
-  def self.renumber_bundler(gems, src)
-    original = Dir["#{gems}/bundler-4.1.*.gem"].max or return
-    root = "#{src}/bundler-#{NEWER_BUNDLER}"
+  # Built after the index, so no server offers them.
+  def self.renumber_bundlers(gems, src)
+    original = Dir["#{gems}/bundler-4.1.*.gem"].max_by { |f| Gem::Version.new(f[/bundler-(.*)\.gem\z/, 1]) }
+    return unless original
+
+    [NEWER_BUNDLER, PATCH_BUNDLER, PRE_BUNDLER].each { |version| renumber_bundler(original, version, gems, src) }
+    out = "#{src}/outside"
+    system(RbConfig.ruby, "#{__dir__}/patch_bundler.rb", original, "net-http-metadata", out, OUTSIDE_BUNDLER,
+      out: File::NULL, exception: true)
+    FileUtils.mv("#{out}/bundler-#{OUTSIDE_BUNDLER}.gem", gems)
+  end
+
+  def self.renumber_bundler(original, number, gems, src)
+    root = "#{src}/bundler-#{number}"
     package = Gem::Package.new(original)
     package.extract_files(root)
     spec = package.spec
     version = "#{root}/lib/bundler/version.rb"
-    File.write(version, File.read(version).sub(spec.version.to_s, NEWER_BUNDLER))
-    spec.version = Gem::Version.new(NEWER_BUNDLER)
+    File.write(version, File.read(version).sub(spec.version.to_s, number))
+    spec.version = Gem::Version.new(number)
     Dir.chdir(root) do
       Gem::DefaultUserInteraction.use_ui(Gem::SilentUI.new) { Gem::Package.build(spec, true) }
     end
@@ -104,5 +120,6 @@ module CoverageRepo
       File.binwrite("#{dir}/quick/Marshal.4.8/#{spec.full_name}.gemspec.rz", Zlib.deflate(Marshal.dump(spec)))
     end
   end
-  private_class_method :build_fixtures, :fixture, :index, :info_line, :legacy_indexes, :renumber_bundler
+  private_class_method :build_fixtures, :fixture, :index, :info_line, :legacy_indexes, :renumber_bundlers,
+    :renumber_bundler
 end

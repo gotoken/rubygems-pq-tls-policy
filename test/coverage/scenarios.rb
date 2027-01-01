@@ -64,13 +64,15 @@ module CoverageScenarios
   # the CA. enforce_only: runs only with a required policy. combined: both
   # policies are required, and the noncompliant server fails both. refused: a
   # required policy must stop the command before any connection. warning: a
-  # line a policy must print once, by :enforce and :observe. matches_plain:
-  # plain `bundle` with no policy runs first; where that fails, a run that does
-  # not enforce must fail the same way. unreached_before: a Bundler older than
-  # this never contacts the noncompliant hosts, so that run succeeds.
+  # line a policy must print once, by :enforce and :observe. any_entry: runs
+  # under pq-bundle and binstub too, though it does not go through them.
+  # matches_plain: plain `bundle` with no policy runs first; where that fails,
+  # a run that does not enforce must fail the same way. unreached_before: a
+  # Bundler older than this never contacts the noncompliant hosts, so that run
+  # succeeds.
   Scenario = Struct.new(:name, :variants, :listeners, :noncompliant, :succeeded, :cert, :offline, :reuse,
     :unrelated, :secret, :via, :old_bundler_gap, :plain, :unauthenticated, :combined, :refused, :warning,
-    :enforce_only, :trusted_by_project, :matches_plain, :unreached_before,
+    :enforce_only, :any_entry, :trusted_by_project, :matches_plain, :unreached_before,
     :run, keyword_init: true)
   EXIT_ZERO = ->(statuses, _output) { statuses.all?(&:zero?) }
   # `bundle outdated` exits 1 when it finds something.
@@ -343,7 +345,7 @@ module CoverageScenarios
       results = selected.flat_map do |scenario|
         name = scenario.name
         (scenario.variants & options[:variants]).map do |variant|
-          result = if LAUNCHERS.include?(options[:entry]) && scenario.via != :bundle
+          result = if LAUNCHERS.include?(options[:entry]) && scenario.via != :bundle && !scenario.any_entry
             not_applicable(scenario, variant, options)
           else
             run_one(scenario, variant, "#{work}/#{name}-#{variant}", repo, certs, options)

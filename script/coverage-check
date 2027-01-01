@@ -23,6 +23,8 @@ BOTH = %w[
   launcher-exec-auto-install launcher-policy-removed-by-gemfile
   launcher-policy-removed-then-version-switch launcher-update-bundler
   project-ca bundler-2.5.7 bundler-2.5.23 bundler-2.6.9 bundler-4.0.26 untested-bundler untested-bundler-allowed
+  newer-patch-bundler prerelease-bundler prerelease-bundler-allowed
+  untested-rubygems-gem-fetch newer-patch-rubygems-gem-fetch
 ].freeze
 COMPLIANT_ONLY = %w[redirect-to-compliant setup-without-auto-install].freeze
 NONCOMPLIANT_ONLY = %w[
@@ -35,7 +37,9 @@ NONCOMPLIANT_ONLY = %w[
 ].freeze
 # These run only under enforce: the certificate scenarios set their own
 # policy, and a Bundler that leaves the checked client must be refused.
-ENFORCE_ONLY = %w[cert-required cert-observe combined-policies old-bundler-2.5.6].freeze
+ENFORCE_ONLY = %w[
+  cert-required cert-observe combined-policies old-bundler-2.5.6 newer-patch-bundler-outside
+].freeze
 NOT_APPLICABLE = %w[
   inline setup-auto-install setup-without-auto-install remote-fetcher connection-reuse
   unrelated-traffic gem-install gem-push plain-http-gem-install plain-http-gem-fetch verify-none-gemrc
