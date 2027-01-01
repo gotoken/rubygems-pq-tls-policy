@@ -165,9 +165,7 @@ class LauncherTest < Minitest::Test
   def test_newer_bundler_selected_on_the_load_path_stops_before_its_command_line
     skip "this RubyGems has no Gem::Net::HTTP" unless guards_available?
 
-    with_fake_bundler("99.1.0") do |dir|
-      out, err, status = run_ruby(CERT_REQUIRED.merge("RUBYLIB" => dir), Launcher::ENTRY, "--version")
-
+    run_with_fake_bundler("99.1.0", CERT_REQUIRED) do |out, err, status|
       assert_equal 1, status.exitstatus
       assert_equal "fake_bundler_loaded\n", out
       assert_includes err, "Bundler was not started"
@@ -179,10 +177,8 @@ class LauncherTest < Minitest::Test
   def test_allowing_a_version_does_not_admit_one_that_fails_the_probe
     skip "this RubyGems has no Gem::Net::HTTP" unless guards_available?
 
-    with_fake_bundler("99.1.0") do |dir|
-      env = CERT_REQUIRED.merge("RUBYLIB" => dir, "RUBYGEMS_GEM_SERVER_TLS_ALLOW_UNTESTED_BUNDLER" => "99.1.0")
-      _out, err, = run_ruby(env, Launcher::ENTRY, "--version")
-
+    env = CERT_REQUIRED.merge("RUBYGEMS_GEM_SERVER_TLS_ALLOW_UNTESTED_BUNDLER" => "99.1.0")
+    run_with_fake_bundler("99.1.0", env) do |_out, err, _status|
       assert_includes err, "Bundler was not started"
       assert_includes err, "Bundler 99.1.0 is incompatible with this policy: bundler_metadata does not reach"
     end
@@ -191,20 +187,29 @@ class LauncherTest < Minitest::Test
   def test_override_for_another_version_does_not_apply
     skip "this RubyGems has no Gem::Net::HTTP" unless guards_available?
 
-    with_fake_bundler("99.1.0") do |dir|
-      env = CERT_REQUIRED.merge("RUBYLIB" => dir, "RUBYGEMS_GEM_SERVER_TLS_ALLOW_UNTESTED_BUNDLER" => "99.1")
-      _out, err, status = run_ruby(env, Launcher::ENTRY, "--version")
-
+    env = CERT_REQUIRED.merge("RUBYGEMS_GEM_SERVER_TLS_ALLOW_UNTESTED_BUNDLER" => "99.1")
+    run_with_fake_bundler("99.1.0", env) do |_out, err, status|
       assert_equal 1, status.exitstatus
       assert_includes err, "Bundler was not started"
     end
   end
 
-  # A stand-in Bundler that is first on the load path, as with RUBYLIB.
+  # A stand-in Bundler to put on the load path, as with RUBYLIB.
   def with_fake_bundler(version)
     Dir.mktmpdir do |dir|
       File.write(File.join(dir, "bundler.rb"), "module Bundler; VERSION = #{version.dump}; end\nputs :fake_bundler_loaded\n")
       yield dir
+    end
+  end
+
+  # Runs the launcher with the stand-in first on the load path. The selected gem
+  # has no lib of its own, like a default gem, so the stand-in is what loads on
+  # every runtime.
+  def run_with_fake_bundler(version, env)
+    with_fake_bundler(version) do |dir|
+      with_installed_bundler("4.0.25", executable: "require \"bundler\"\n", lib: false) do |gem_path|
+        yield run_ruby(env.merge("RUBYLIB" => dir, "GEM_PATH" => gem_path), Launcher::ENTRY, "_4.0.25_", "--version")
+      end
     end
   end
 
@@ -235,12 +240,13 @@ class LauncherTest < Minitest::Test
 
   # A GEM_PATH with a stand-in Bundler gem whose executable starts like
   # Bundler's own.
-  def with_installed_bundler(version)
+  def with_installed_bundler(version, executable: nil, lib: true)
     Dir.mktmpdir do |dir|
       root = File.join(dir, "gems", "bundler-#{version}")
       FileUtils.mkdir_p(["#{root}/exe", "#{root}/lib", "#{dir}/specifications"])
-      File.write("#{root}/lib/bundler.rb", "module Bundler; VERSION = #{version.dump}; end\n")
-      File.write("#{root}/exe/bundle", <<~'RUBY')
+      File.write("#{root}/lib/bundler.rb", "module Bundler; VERSION = #{version.dump}; end\n") if lib
+      FileUtils.rmdir("#{root}/lib") unless lib
+      File.write("#{root}/exe/bundle", executable || <<~'RUBY')
         base_path = File.expand_path("../lib", __dir__)
         $LOAD_PATH.unshift(base_path) if File.exist?(base_path)
         require "bundler"
@@ -251,7 +257,7 @@ class LauncherTest < Minitest::Test
         spec.version = version
         spec.summary = "stand-in"
         spec.authors = ["test"]
-        spec.files = ["exe/bundle", "lib/bundler.rb"]
+        spec.files = ["exe/bundle", *("lib/bundler.rb" if lib)]
         spec.bindir = "exe"
         spec.executables = ["bundle"]
       end.to_ruby)
@@ -272,9 +278,7 @@ class LauncherTest < Minitest::Test
   def test_bundler_found_first_on_the_load_path_is_the_one_checked
     skip "this RubyGems has no Gem::Net::HTTP" unless guards_available?
 
-    with_fake_bundler("2.4.22") do |dir|
-      out, err, status = run_ruby(CERT_REQUIRED.merge("RUBYLIB" => dir), Launcher::ENTRY, "--version")
-
+    run_with_fake_bundler("2.4.22", CERT_REQUIRED) do |out, err, status|
       assert_equal 1, status.exitstatus
       assert_equal "fake_bundler_loaded\n", out
       assert_includes err, "refusing to run Bundler 2.4.22 under a required policy"
