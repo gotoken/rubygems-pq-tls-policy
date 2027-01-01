@@ -2,7 +2,7 @@
 
 # Runs while an evidence image is built. "bundler X": make Bundler X the only
 # Bundler. "rubygems": after update_rubygems, drop the RubyGems and Bundler
-# that came with Ruby. Both then install the marker.
+# that came with Ruby. Both, and "stock", then install the marker.
 require "fileutils"
 require "rbconfig"
 
@@ -18,7 +18,7 @@ if kind == "bundler"
   system({ "GEM_HOME" => nil }, "gem", "install", "--local", "--force", "--no-document",
     "--install-dir", Gem.default_dir, "--bindir", RbConfig::CONFIG["bindir"],
     "/gems/bundler-#{version}.gem", exception: true)
-else
+elsif kind == "rubygems"
   abort "update_rubygems did not install into #{site}" unless File.exist?("#{site}/rubygems.rb")
   FileUtils.rm_rf(["#{lib}/rubygems", "#{lib}/rubygems.rb", "#{lib}/bundler", "#{lib}/bundler.rb"])
 end
