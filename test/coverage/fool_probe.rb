@@ -34,7 +34,8 @@ variants.each do |variant|
     c.bundle("install", *("--full-index" if full))
   end
   ENV["BUNDLER_GEMS_DIR"] = gems
-  CoverageScenarios.main(["--entry", "pq-bundle", "--policy", "enforce", "--policy-gem", policy_gem,
+  # FOOL_ENTRY=bundle is the plugin alone, without the launcher.
+  CoverageScenarios.main(["--entry", ENV.fetch("FOOL_ENTRY", "pq-bundle"), "--policy", "enforce", "--policy-gem", policy_gem,
     "--work", "#{dir}/work", "fool-#{variant}"])
   %w[compliant noncompliant].each do |kind|
     work = "#{dir}/work/fool-#{variant}-#{kind}"
@@ -45,6 +46,6 @@ variants.each do |variant|
     leaked = events.count { |e| e["path"] && classic.include?(e["conn"]) }
     puts "#{variant} #{kind}: failed=#{output.include?('TLS policy failure') || output.include?('violation')} " \
       "unreported=#{result['unreported_handshakes'].size}/#{result['handshakes']} classic_requests=#{leaked} " \
-      "installed=#{output.include?('Bundle complete')}"
+      "probed=#{output.include?('a probe, not a test') || output.include?('the probe did not')} installed=#{output.include?('Bundle complete')}"
   end
 end
