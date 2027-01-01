@@ -23,7 +23,7 @@ variants.each do |variant|
   FileUtils.mv("#{dir}/bundler-4.1.5.gem", gems)
   probe = IO.popen([RbConfig.ruby, File.expand_path("../../lib/rubygems_pq_tls_policy/probe.rb", __dir__),
     "--bundler", "#{dir}/src/lib"], err: "#{dir}/probe.err", &:read)
-  puts "#{variant} PROBE #{JSON.parse(probe)['paths'].map { |k, v| "#{k}=#{v}" }.join(' | ')}"
+  puts "#{variant} PROBE #{probe.lines.map { |line| line.chomp.tr("\t", '=') }.join(' | ')}"
 
   full = variant == "net-http-gemspec"
   CoverageScenarios.define("fool-#{variant}") do |c|
@@ -46,6 +46,6 @@ variants.each do |variant|
     leaked = events.count { |e| e["path"] && classic.include?(e["conn"]) }
     puts "#{variant} #{kind}: failed=#{output.include?('TLS policy failure') || output.include?('violation')} " \
       "unreported=#{result['unreported_handshakes'].size}/#{result['handshakes']} classic_requests=#{leaked} " \
-      "probed=#{output.include?('a probe, not a test') || output.include?('the probe did not')} installed=#{output.include?('Bundle complete')}"
+      "probed=#{output.include?('a probe of its') || output.include?('does not reach the policy')} installed=#{output.include?('Bundle complete')}"
   end
 end

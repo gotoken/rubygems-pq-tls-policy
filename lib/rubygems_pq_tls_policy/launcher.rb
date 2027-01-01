@@ -185,9 +185,9 @@ module Gem
           guard_connections(config)
           runtime_checked! if enforced?(config) && !EXEC_COMMANDS.include?(argv.first)
           selected = select_bundler(requirement)
-          # A newer patch release is probed once it is loaded. RubyGems reports a
-          # missing Bundler itself.
-          check_bundler(selected.version, config) if selected && BundlerSupport.status(selected.version) != :newer_patch
+          # A version that is probed is judged once it is loaded. RubyGems
+          # reports a missing Bundler itself.
+          check_bundler(selected.version, config) if selected && !BundlerSupport.needs_probe?(selected.version)
         end
 
         # The selected gem is not necessarily the Bundler that gets loaded:

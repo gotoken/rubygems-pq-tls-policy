@@ -101,15 +101,14 @@ module Gem
         true
       end
 
-      # Versions newer than tested: see VersionSupport#check!. A Bundler older
-      # than supported cannot be seen from the hook; see
-      # warn_uncovered_bundler_requests.
-      def check_untested_bundler!(version, config)
-        check_version!(BundlerSupport, version, config)
+      # Versions that are not supported: see VersionSupport#check!.
+      def check_untested_bundler!(version, config, note: nil)
+        check_version!(BundlerSupport, version, config, note: note)
       end
 
+      # RubyGems older than 3.5 takes the old hook and is not judged.
       def check_untested_rubygems!(version, config)
-        check_version!(RubygemsSupport, version, config)
+        check_version!(RubygemsSupport, version, config) if vendored_net_http
       end
 
       # Runs after the handshake and before any request. Every check runs and
@@ -215,8 +214,8 @@ module Gem
 
       private
 
-      def check_version!(support, version, config)
-        warning = support.check!(version, config.required?) { RuntimeProbe.problem }
+      def check_version!(support, version, config, note: nil)
+        warning = support.check!(version, config.required?, note: note) { RuntimeProbe.problem }
         say "[rubygems:tls] warning: #{warning}" if warning && once(support.name, version.to_s)
       end
 
@@ -266,8 +265,15 @@ module Gem
           "allowed=#{config.allowed_groups.join(',')}"
       end
 
+      # The plugin judges Bundler here, which can be after it fetched. An older
+      # Bundler is only warned about when observing or on an old RubyGems; see
+      # warn_uncovered_bundler_requests.
       def check_loaded_bundler!(config)
-        check_untested_bundler!(::Bundler::VERSION, config) if defined?(::Bundler::VERSION)
+        return unless defined?(::Bundler::VERSION)
+        return if BundlerSupport.status(::Bundler::VERSION) == :too_old && !(config.required? && vendored_net_http)
+
+        check_untested_bundler!(::Bundler::VERSION, config,
+          note: "Earlier requests of this Bundler may already have gone unchecked.")
       end
 
       # Plain HTTP has no handshake to check. Only the host is printed.

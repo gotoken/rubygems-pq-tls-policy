@@ -152,14 +152,14 @@ class LauncherTest < Minitest::Test
 
     assert_empty check_bundler("2.5.7", CERT_REQUIRED)
     assert_empty check_bundler("4.1.4", CERT_REQUIRED)
-    assert_includes check_bundler("4.2.0.dev", CERT_OBSERVE), "newer than the versions tested"
+    assert_includes check_bundler("4.2.0.dev", CERT_OBSERVE), "is not tested with this policy (a prerelease)"
   end
 
   def test_newer_bundler_is_refused_under_a_required_policy
     skip "this RubyGems has no Gem::Net::HTTP" unless guards_available?
 
     error = assert_raises(Gem::PqTlsPolicy::UnsupportedRuntime) { check_bundler("4.2.0", CERT_REQUIRED) }
-    assert_includes error.message, "Bundler 4.2.0 is newer than the versions tested with this policy (2.5.7 to 4.1.4)"
+    assert_includes error.message, "Bundler 4.2.0 is not tested with this policy"
   end
 
   def test_newer_bundler_selected_on_the_load_path_stops_before_its_command_line
@@ -171,20 +171,20 @@ class LauncherTest < Minitest::Test
       assert_equal 1, status.exitstatus
       assert_equal "fake_bundler_loaded\n", out
       assert_includes err, "Bundler was not started"
-      assert_includes err, "Bundler 99.1.0 is newer than the versions tested"
+      assert_includes err, "Bundler 99.1.0 is not tested with this policy"
     end
   end
 
-  # The stand-in has no command line, so RubyGems' own Bundler runs after the check.
-  def test_newer_bundler_runs_when_its_exact_version_is_allowed
+  # The stand-in has no request paths, so its probe fails.
+  def test_allowing_a_version_does_not_admit_one_that_fails_the_probe
     skip "this RubyGems has no Gem::Net::HTTP" unless guards_available?
 
     with_fake_bundler("99.1.0") do |dir|
       env = CERT_REQUIRED.merge("RUBYLIB" => dir, "RUBYGEMS_GEM_SERVER_TLS_ALLOW_UNTESTED_BUNDLER" => "99.1.0")
       _out, err, = run_ruby(env, Launcher::ENTRY, "--version")
 
-      refute_includes err, "Bundler was not started"
-      assert_equal 1, err.scan("This is unsupported").size
+      assert_includes err, "Bundler was not started"
+      assert_includes err, "Bundler 99.1.0 is incompatible with this policy: bundler_metadata does not reach"
     end
   end
 
@@ -222,12 +222,12 @@ class LauncherTest < Minitest::Test
     skip "this RubyGems has no Gem::Net::HTTP" unless guards_available?
 
     with_fake_bundler("2.4.22") do |load_path|
-      with_installed_bundler("4.0.99") do |gem_path|
+      with_installed_bundler("4.0.25") do |gem_path|
         env = policy.merge("RUBYLIB" => load_path, "GEM_PATH" => gem_path)
-        out, err, status = run_ruby(env, Launcher::ENTRY, "_4.0.99_")
+        out, err, status = run_ruby(env, Launcher::ENTRY, "_4.0.25_")
 
         assert status.success?, err
-        assert_equal "ran 4.0.99\n", out
+        assert_equal "ran 4.0.25\n", out
         refute_includes err, "2.4.22"
       end
     end

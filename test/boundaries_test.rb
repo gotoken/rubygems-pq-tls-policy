@@ -2,6 +2,9 @@
 
 require_relative "test_helper"
 
+# Loads Gem::Net::HTTP where RubyGems has it, as before any real connection.
+require "rubygems/request"
+
 # Plain HTTP, authentication, chain scopes and combined policies, on stand-in
 # connection objects. Real connections are in test/enforcement_test.rb.
 class BoundariesTest < Minitest::Test
@@ -65,7 +68,8 @@ class BoundariesTest < Minitest::Test
   # Returns [error or nil, stderr, http].
   def connect(values, socket = Socket.new, **options)
     env = %w[KEY_EXCHANGE_POLICY KEY_EXCHANGE_TRACE ALLOWED_GROUPS CERT_SIGNATURE_POLICY CERT_SIGNATURE_SCOPE
-             CERT_SIGNATURE_TRACE ALLOWED_CERT_SIGNATURE_ALGORITHMS ALLOW_UNTESTED_BUNDLER]
+             CERT_SIGNATURE_TRACE ALLOWED_CERT_SIGNATURE_ALGORITHMS ALLOW_UNTESTED_BUNDLER
+             ALLOW_UNTESTED_RUBYGEMS]
       .to_h { |name| [PREFIX + name, values[name]] }
     with_env(env) do
       http = Gem::PqTlsPolicy.extend_net_http_connection!(HTTP.new(socket, **options))
@@ -324,7 +328,7 @@ class BoundariesTest < Minitest::Test
       error, _err, http = connect({ "KEY_EXCHANGE_POLICY" => "pq_required" })
 
       assert_instance_of Gem::PqTlsPolicy::UnsupportedRuntime, error
-      assert_includes error.message, "Bundler 99.0.1 is newer than the versions tested"
+      assert_includes error.message, "Bundler 99.0.1 is not tested with this policy"
       assert_includes error.message, "RUBYGEMS_GEM_SERVER_TLS_ALLOW_UNTESTED_BUNDLER=99.0.1"
       assert_equal 0, http.connects
     end
@@ -333,6 +337,10 @@ class BoundariesTest < Minitest::Test
   def test_newer_bundler_runs_with_one_warning_when_the_exact_version_is_allowed
     skip "Bundler is loaded" if defined?(::Bundler)
 
+    with_probe(nil) { assert_allowed_bundler_warns_once }
+  end
+
+  def assert_allowed_bundler_warns_once
     with_bundler("99.0.2") do
       values = { "KEY_EXCHANGE_POLICY" => "pq_required", "ALLOW_UNTESTED_BUNDLER" => "99.0.2" }
       first = connect(values)
@@ -340,7 +348,8 @@ class BoundariesTest < Minitest::Test
       wrong = connect(values.merge("ALLOW_UNTESTED_BUNDLER" => "99.0"))
 
       assert_nil first[0]
-      assert_includes first[1], "This is unsupported"
+      assert_includes first[1], "some requests may not be checked"
+      assert_includes first[1], "may already have gone unchecked"
       assert_empty second[1]
       assert_instance_of Gem::PqTlsPolicy::UnsupportedRuntime, wrong[0]
     end
@@ -354,8 +363,8 @@ class BoundariesTest < Minitest::Test
       second = connect({ "KEY_EXCHANGE_TRACE" => "1" })
 
       assert_nil first[0]
-      assert_equal 1, first[1].scan("Bundler 99.0.3 is newer than the versions tested").size
-      refute_includes second[1], "newer than"
+      assert_equal 1, first[1].scan("Bundler 99.0.3 is not tested with this policy").size
+      refute_includes second[1], "not tested"
     end
   end
 
@@ -367,6 +376,89 @@ class BoundariesTest < Minitest::Test
 
       assert_nil error
       assert_empty err
+    end
+  end
+
+  # --- the probe and the versions the hook judges
+
+  def with_probe(result)
+    probe = Gem::PqTlsPolicy::RuntimeProbe
+    original = probe.method(:problem)
+    replace_problem(probe) { |*| result.respond_to?(:call) ? result.call : result }
+    yield
+  ensure
+    replace_problem(probe, &original)
+  end
+
+  def replace_problem(probe, &body)
+    verbose, $VERBOSE = $VERBOSE, nil
+    probe.define_singleton_method(:problem, &body)
+  ensure
+    $VERBOSE = verbose
+  end
+
+  def with_rubygems(version)
+    original = Gem::VERSION
+    Gem.send(:remove_const, :VERSION)
+    Gem.const_set(:VERSION, version)
+    yield
+  ensure
+    Gem.send(:remove_const, :VERSION)
+    Gem.const_set(:VERSION, original)
+  end
+
+  REQUIRED = { "KEY_EXCHANGE_POLICY" => "pq_required" }.freeze
+
+  def test_an_old_bundler_is_refused_by_the_hook_and_cannot_be_allowed
+    skip "Bundler is loaded" if defined?(::Bundler)
+    skip "this RubyGems has no Gem::Net::HTTP" unless defined?(Gem::Net::HTTP)
+
+    with_bundler("2.5.6") do
+      error, _err, http = connect(REQUIRED.merge("ALLOW_UNTESTED_BUNDLER" => "2.5.6"))
+
+      assert_includes error.message, "Bundler 2.5.6 is incompatible with this policy"
+      assert_equal 0, http.connects
+      assert_empty connect({ "KEY_EXCHANGE_TRACE" => "1" })[1].lines.grep(/incompatible/)
+    end
+  end
+
+  def test_a_newer_rubygems_patch_is_refused_before_connecting_when_the_probe_fails
+    skip "this RubyGems has no Gem::Net::HTTP" unless defined?(Gem::Net::HTTP)
+
+    with_probe("is incompatible with this policy: rubygems_fetch does not reach") do
+      with_rubygems("4.1.5") do
+        error, _err, http = connect(REQUIRED.merge("ALLOW_UNTESTED_RUBYGEMS" => "4.1.5"))
+
+        assert_instance_of Gem::PqTlsPolicy::UnsupportedRuntime, error
+        assert_includes error.message, "RubyGems 4.1.5 is incompatible with this policy"
+        assert_includes error.message, "gem install --local FILE"
+        assert_equal 0, http.connects
+      end
+    end
+  end
+
+  def test_permission_for_another_rubygems_version_does_not_apply
+    skip "this RubyGems has no Gem::Net::HTTP" unless defined?(Gem::Net::HTTP)
+
+    with_rubygems("4.2.0") do
+      with_probe(-> { flunk "probed" }) do
+        error, = connect(REQUIRED.merge("ALLOW_UNTESTED_RUBYGEMS" => "4.2.1"))
+
+        assert_includes error.message, "RubyGems 4.2.0 is not tested with this policy"
+      end
+    end
+  end
+
+  def test_observing_never_probes
+    skip "this RubyGems has no Gem::Net::HTTP" unless defined?(Gem::Net::HTTP)
+
+    with_probe(-> { flunk "probed" }) do
+      with_rubygems("4.1.6") do
+        error, err, = connect({ "KEY_EXCHANGE_TRACE" => "1" })
+
+        assert_nil error
+        assert_includes err, "RubyGems 4.1.6 is not tested with this policy"
+      end
     end
   end
 end

@@ -5,12 +5,11 @@
 #
 #   ruby probe.rb [--bundler LIBDIR]
 #
-# It prints one JSON object. A path is "reached" when the hook was called and
+# It prints "name<TAB>value" lines. A path is "reached" when the hook was called and
 # no socket or name lookup was attempted; the hook raises before a connection
 # is opened. Anything else means the path is not known to be covered. It
 # replaces methods of its own process only, so run it as a separate process.
 
-require "json"
 require "socket"
 require "tmpdir"
 
@@ -46,11 +45,11 @@ module Gem
             $LOAD_PATH.unshift(bundler_lib)
             require "bundler"
             result["bundler"] = ::Bundler::VERSION
+            result["bundler_lib"] = File.realpath(Gem::PqTlsPolicy::RuntimeProbe.loaded_bundler_lib)
             paths["bundler_metadata"] = -> { bundler_metadata }
             paths["bundler_download"] = -> { bundler_download }
           end
-          result["paths"] = paths.transform_values { |path| observe(path) }
-          result
+          result.merge(paths.transform_values { |path| observe(path) })
         end
 
         private
@@ -60,7 +59,7 @@ module Gem
           outcome = catch(STOP) do
             path.call
             "returned"
-          rescue Exception => e # rubocop:disable Lint/RescueException
+          rescue ::Exception => e # rubocop:disable Lint/RescueException
             e.class.name
           end
           return "reached" if !events.empty? && events.all?("hook")
@@ -122,6 +121,6 @@ if $PROGRAM_NAME == __FILE__
     # What RubyGems or Bundler print while being probed goes to standard error.
     report = $stdout.dup
     $stdout.reopen($stderr)
-    Dir.chdir(dir) { report.puts JSON.generate(Gem::PqTlsPolicy::Probe.run(bundler_lib)) }
+    Dir.chdir(dir) { Gem::PqTlsPolicy::Probe.run(bundler_lib).each { |name, value| report.puts "#{name}\t#{value}" } }
   end
 end

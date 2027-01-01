@@ -5,69 +5,90 @@ module Gem
     # Which versions of RubyGems or Bundler a required policy runs with. The
     # one place to change when the tested versions change.
     class VersionSupport
+      INCOMPATIBLE = %i[too_old known_bad].freeze
+      private_constant :INCOMPATIBLE
+
       attr_reader :name, :min, :override_env
 
-      # tested: minor => highest tested patch. known_bad: requirements for
+      # tested: minor => newest fully tested patch. known_bad: requirements for
       # versions with a confirmed incompatibility, besides those below min.
-      def initialize(name:, min:, tested:, override_env:, known_bad: [])
+      def initialize(name:, tested:, override_env:, min: nil, known_bad: [], recovery: nil)
         @name = name
-        @min = Gem::Version.new(min)
+        @min = min && Gem::Version.new(min)
         @tested = tested.transform_values { |patch| Gem::Version.new(patch) }.freeze
         @known_bad = known_bad.map { |requirement| Gem::Requirement.new(requirement) }.freeze
         @override_env = override_env
+        @recovery = recovery
       end
 
-      # :too_old, :known_bad, :tested, :newer_patch or :new_minor. A prerelease
-      # was not tested itself, so it is never :tested.
+      # :too_old, :known_bad, :prerelease, :supported, :newer_patch or
+      # :unlisted (a minor or major that is not listed), judged in this order.
       def status(version)
         version = Gem::Version.new(version.to_s)
-        return :too_old if version < min
+        return :too_old if min && version < min
         return :known_bad if @known_bad.any? { |requirement| requirement.satisfied_by?(version) }
+        return :prerelease if version.prerelease?
 
-        highest = @tested[version.release.segments.first(2).join(".")]
-        return :new_minor unless highest
+        newest = @tested[version.segments.first(2).join(".")]
+        return :unlisted unless newest
 
-        version.prerelease? || version > highest ? :newer_patch : :tested
-      end
-
-      def range
-        "#{min} to #{@tested.values.max}"
+        version > newest ? :newer_patch : :supported
       end
 
       def override?(version, env = ENV)
         env[override_env].to_s == version.to_s
       end
 
+      # True where a required policy decides by probing the loaded version.
+      def needs_probe?(version, env = ENV)
+        case status(version)
+        when :newer_patch then true
+        when :prerelease, :unlisted then override?(version, env)
+        else false
+        end
+      end
+
       # Returns a warning to print, or nil; raises where a required policy must
-      # not run. The block is called only to decide on a newer patch release,
-      # and returns nil or why its request paths are not known to be covered.
-      # A version below min is the caller's business.
-      def check!(version, enforced, env = ENV)
+      # not run. The block is called only where needs_probe? and enforced, and
+      # returns nil or why the version is not to be trusted. The override covers
+      # a version that is not tested, never a failed probe or an incompatibility.
+      def check!(version, enforced, env = ENV, note: nil)
         state = status(version)
-        return if state == :tested || state == :too_old
+        return if state == :supported
 
-        message = "#{name} #{version} " +
-          (state == :known_bad ? "is known not to work with this policy" : "is newer than the versions tested with this policy (#{range})")
-        return "#{message}; its connections are reported as far as this policy sees them." unless enforced
-        raise UnsupportedRuntime, "#{message}; refusing to run it under a required policy" if state == :known_bad
-
-        if override?(version, env)
-          return "#{message}; running it under a required policy because #{override_env}=#{version} is set. " \
-            "This is unsupported: its requests may not be checked."
+        subject = "#{name} #{version}"
+        if INCOMPATIBLE.include?(state)
+          message = "#{subject} is incompatible with this policy"
+          refuse!("#{message}; refusing to run it under a required policy.") if enforced
+          return warning("#{message}; some requests may not be checked.", note)
         end
 
-        if state == :newer_patch
-          problem = yield
-          unless problem
-            return "#{message}; running it under a required policy because its known request paths " \
-              "reach the policy. This is a probe, not a test of this version."
-          end
-          message = "#{message} and #{problem}"
+        untested = "#{subject} is not tested with this policy#{' (a prerelease)' if state == :prerelease}"
+        tested = "newest tested patches: #{@tested.values.join(', ')}"
+        return warning("#{untested}; some requests may not be checked (#{tested}).", note) unless enforced
+
+        allowed = state != :newer_patch && override?(version, env)
+        unless state == :newer_patch || allowed
+          refuse!("#{untested} (#{tested}); refusing to run it under a required policy. " \
+            "To try it, unsupported, set #{override_env}=#{version}; it is still probed.")
         end
 
-        raise UnsupportedRuntime,
-          "#{message}; refusing to run it under a required policy. " \
-          "To try it anyway, unsupported, set #{override_env}=#{version}"
+        problem = yield
+        refuse!("#{subject} #{problem}; refusing to run it under a required policy.") if problem
+
+        because = " because #{override_env}=#{version} is set" if allowed
+        warning("#{untested}. It runs#{because}: a probe of its known request paths reached the policy, " \
+          "but some requests may not be checked.", note)
+      end
+
+      private
+
+      def warning(message, note)
+        [message, note].compact.join(" ")
+      end
+
+      def refuse!(message)
+        raise UnsupportedRuntime, [message, @recovery].compact.join(" ")
       end
     end
 
@@ -80,11 +101,14 @@ module Gem
       override_env: "RUBYGEMS_GEM_SERVER_TLS_ALLOW_UNTESTED_BUNDLER"
     )
 
-    # Older RubyGems has no Gem::Net::HTTP and is handled apart from this.
+    # Only judged from RubyGems 3.5 on, which ships Gem::Net::HTTP.
     RubygemsSupport = VersionSupport.new(
-      name: "RubyGems", min: "3.5.0",
+      name: "RubyGems",
       tested: { "3.5" => "3.5.23", "3.6" => "3.6.9", "3.7" => "3.7.2", "4.0" => "4.0.26", "4.1" => "4.1.4" },
-      override_env: "RUBYGEMS_GEM_SERVER_TLS_ALLOW_UNTESTED_RUBYGEMS"
+      override_env: "RUBYGEMS_GEM_SERVER_TLS_ALLOW_UNTESTED_RUBYGEMS",
+      recovery: "To update this gem, get its newer .gem file by a trusted route and run " \
+        "`gem install --local FILE` (its dependencies must already be installed). " \
+        "Only if that is not possible, unset the policy variables for that one command."
     )
   end
 end
