@@ -4,7 +4,7 @@
 # Usage: fool_probe.rb BUNDLER-4.1.4.gem POLICY.gem OUTDIR [VARIANT...]
 # For each patched Bundler of patch_bundler.rb: what probe.rb says, and what
 # `pq-bundle install` does with it under a required policy when it is let in by
-# the override. Run without network, fixture names mapped to loopback.
+# the override (FOOL_WITHOUT_OVERRIDE=1: as it would be in use). Run without network, fixture names mapped to loopback.
 
 require "json"
 require "fileutils"
@@ -27,7 +27,7 @@ variants.each do |variant|
 
   full = variant == "net-http-gemspec"
   CoverageScenarios.define("fool-#{variant}") do |c|
-    c.env[override] = "4.1.5"
+    c.env[override] = "4.1.5" unless ENV["FOOL_WITHOUT_OVERRIDE"]
     c.install_local("bundler-4.1.5")
     c.env["BUNDLER_VERSION"] = "4.1.5"
     c.gemfile('"pqfix_app"')

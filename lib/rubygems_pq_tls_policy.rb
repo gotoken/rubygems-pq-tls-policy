@@ -5,7 +5,8 @@ require_relative "rubygems_pq_tls_policy/error"
 require_relative "rubygems_pq_tls_policy/config"
 require_relative "rubygems_pq_tls_policy/certificate_signature"
 require_relative "rubygems_pq_tls_policy/authentication"
-require_relative "rubygems_pq_tls_policy/bundler_support"
+require_relative "rubygems_pq_tls_policy/version_support"
+require_relative "rubygems_pq_tls_policy/runtime_probe"
 require_relative "rubygems_pq_tls_policy/patch"
 require_relative "rubygems_pq_tls_policy/diagnostic"
 
@@ -93,17 +94,22 @@ module Gem
         return true unless config.enabled?
 
         config.validate!
+        # Judged at a connection, so commands without one keep working.
+        check_untested_rubygems!(Gem::VERSION, config)
         check_loaded_bundler!(config)
         check_plain_http!(http, config) if http.respond_to?(:use_ssl?) && !http.use_ssl?
         true
       end
 
-      # Bundler newer than tested: refused under a required policy unless the
-      # exact version is allowed, reported once otherwise. An older Bundler
-      # cannot be seen from the hook; see warn_uncovered_bundler_requests.
+      # Versions newer than tested: see VersionSupport#check!. A Bundler older
+      # than supported cannot be seen from the hook; see
+      # warn_uncovered_bundler_requests.
       def check_untested_bundler!(version, config)
-        warning = BundlerSupport.untested_warning!(version, config.required?)
-        say "[rubygems:tls] warning: #{warning}" if warning && once(:bundler, version.to_s)
+        check_version!(BundlerSupport, version, config)
+      end
+
+      def check_untested_rubygems!(version, config)
+        check_version!(RubygemsSupport, version, config)
       end
 
       # Runs after the handshake and before any request. Every check runs and
@@ -208,6 +214,11 @@ module Gem
       end
 
       private
+
+      def check_version!(support, version, config)
+        warning = support.check!(version, config.required?) { RuntimeProbe.problem }
+        say "[rubygems:tls] warning: #{warning}" if warning && once(support.name, version.to_s)
+      end
 
       # Returns the failure message of a check, or nil. A failure to observe
       # is a failure only where that policy is required; otherwise it is

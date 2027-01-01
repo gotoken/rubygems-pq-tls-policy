@@ -185,7 +185,9 @@ module Gem
           guard_connections(config)
           runtime_checked! if enforced?(config) && !EXEC_COMMANDS.include?(argv.first)
           selected = select_bundler(requirement)
-          check_bundler(selected.version, config) if selected # RubyGems reports a missing Bundler itself.
+          # A newer patch release is probed once it is loaded. RubyGems reports a
+          # missing Bundler itself.
+          check_bundler(selected.version, config) if selected && BundlerSupport.status(selected.version) != :newer_patch
         end
 
         # The selected gem is not necessarily the Bundler that gets loaded:
@@ -222,7 +224,7 @@ module Gem
           @checked_bundler = version
           if BundlerSupport.status(version) == :too_old || !Gem::PqTlsPolicy.send(:vendored_net_http)
             message = "Bundler #{version} fetches gem metadata outside this policy " \
-              "(Bundler #{BundlerSupport::MIN_VERSION} or newer on RubyGems 3.5 or newer is needed)"
+              "(Bundler #{BundlerSupport.min} or newer on RubyGems 3.5 or newer is needed)"
             if enforced?(config)
               raise UnsupportedRuntime, "#{message}; refusing to run Bundler #{version} under a required policy"
             end
