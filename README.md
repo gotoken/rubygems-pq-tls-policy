@@ -139,7 +139,52 @@ A lockfile whose `BUNDLED WITH` is 2.5.6 or older makes Bundler switch to that v
 
 A rejected connection makes Bundler exit with an error. The violation is printed as a Ruby error, not through Bundler's issue report template.
 
-A required policy needs Bundler 2.5.7 to 4.1.4, the range that is tested. `pq-bundle` and the binstub refuse any other Bundler before it runs. The plugin refuses a newer one before the first connection; it cannot stop an older one and warns instead, as described above. To try one exact newer version, set `RUBYGEMS_GEM_SERVER_TLS_ALLOW_UNTESTED_BUNDLER` to that version, for example `4.1.5`. This prints a warning and is unsupported: nothing shows that the requests of that Bundler are checked.
+A required policy also refuses versions of Bundler it does not support; see below.
+
+### Supported versions
+
+Under a required policy, RubyGems 3.5 or newer and Bundler are judged by their version. The supported minor releases, with the newest patch of each that is tested, are:
+
+- Bundler: 2.5 (2.5.23), 2.6 (2.6.9), 2.7 (2.7.2), 4.0 (4.0.26), 4.1 (4.1.4). 2.5.0 to 2.5.6 are incompatible.
+- RubyGems: 3.5 (3.5.23), 3.6 (3.6.9), 3.7 (3.7.2), 4.0 (4.0.26), 4.1 (4.1.4).
+
+The first rule that matches applies:
+
+| Version | Required policy | Observing or tracing only |
+|---|---|---|
+| Incompatible: Bundler older than 2.5.7 | Refused. Nothing admits it. | Warning |
+| Prerelease | Refused unless the exact version is allowed; then probed | Warning |
+| Supported minor, up to its tested patch | Runs | Silent |
+| Supported minor, newer patch | Probed. Runs with a warning, or is refused. | Warning |
+| Any other minor or major | Refused unless the exact version is allowed; then probed | Warning |
+
+To allow one untested version, set `RUBYGEMS_GEM_SERVER_TLS_ALLOW_UNTESTED_BUNDLER` or `RUBYGEMS_GEM_SERVER_TLS_ALLOW_UNTESTED_RUBYGEMS` to that exact version. It covers only "not tested". No setting makes a required policy accept a failed probe or an incompatible version.
+
+**The probe is not a test.** It runs in a separate process, without network, with the same Ruby, RubyGems and Bundler. It checks that a RubyGems fetch, a Bundler metadata request and a Bundler gem download reach the policy. A crash or a timeout counts as failed. A version that passes it is still untested: a request it does not make, or one made differently later, may not be checked.
+
+When the version is judged:
+
+- `pq-bundle` and the binstub judge Bundler at launch, before any request.
+- The plugin alone judges Bundler at its first checked connection. Earlier requests of Bundler may already have gone unchecked. An older Bundler's metadata requests are never checked; the plugin refuses it at the first gem download.
+- RubyGems is judged at its first connection. Commands without one, such as `gem list` or `gem install --local`, keep working.
+- RubyGems older than 3.5 is not judged. The plugin checks it through the older hook, and `pq-bundle` and the binstub refuse it.
+
+#### Tested and supported are not the same
+
+- **The full scenario suite ran on** Bundler 2.5.23, 2.6.9, 2.7.2, 4.0.26 and 4.1.4, and on RubyGems 3.5.23, 3.6.9, 3.7.2, 4.0.26 and 4.1.4. Some scenarios differed on older versions; see [the results by version](test/coverage/results/versions.md). The runtime checks in CI also use the versions their images bundle.
+- **Supported without that test:** older patches of those minors. Each final release of Bundler from 2.5.7 to 4.1.4 passed one comparison of a `bundle install` (`test/coverage/version_sweep.rb`). Other older patches of RubyGems did not run the scenarios.
+
+#### Updating this gem when RubyGems is refused
+
+A refused RubyGems also refuses `gem install` and `gem update` of this gem from a server.
+
+1. Get the newer `.gem` file by a trusted route, for example download it on another machine, or from rubygems.org with a browser. Compare its SHA-256 with the one shown on rubygems.org. Then run `gem install --local FILE`. This works with the policy set. Dependencies must already be installed.
+2. Only if that is not possible, unset the policy variables for that one command:
+
+   ```sh
+   env -u RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY -u RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_POLICY \
+     gem update rubygems-pq-tls-policy
+   ```
 
 ### Authenticated connections
 
@@ -169,7 +214,8 @@ Supported environment variables:
 | `RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_SCOPE` | `leaf` | `leaf` (default), or `chain_any` / `chain_all` for observation only. See below. |
 | `RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_TRACE` | `1` | Prints certificate signature observations, with or without a policy. `pq_observe` also prints these observations. |
 | `RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_TRACE` | `1` | Prints observed TLS version, cipher, and negotiated group (or `unobservable`), with or without a policy. |
-| `RUBYGEMS_GEM_SERVER_TLS_ALLOW_UNTESTED_BUNDLER` | `4.1.5` | Unsupported. Lets exactly this Bundler version, newer than the tested range, run under a required policy. |
+| `RUBYGEMS_GEM_SERVER_TLS_ALLOW_UNTESTED_BUNDLER` | `4.2.0` | Lets exactly this untested Bundler version (a prerelease or an unsupported minor) be probed and run under a required policy. See [Supported versions](#supported-versions). |
+| `RUBYGEMS_GEM_SERVER_TLS_ALLOW_UNTESTED_RUBYGEMS` | `4.2.0` | The same for RubyGems. |
 
 When both policies are required, both are always evaluated and traced, and one error names every check that failed.
 

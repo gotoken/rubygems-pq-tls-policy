@@ -3,7 +3,10 @@
 Loaded as a RubyGems plugin, the policy can start after Bundler has begun to
 fetch, and Bundler can recover from a rejected connection and still exit 0.
 `pq-bundle` and the binstub put the policy in place before Bundler is loaded.
-Tested on Ruby 4.1.0 with RubyGems 4.1.4 and Bundler 2.5.7 to 4.1.4; see Limits for the rest.
+Tested on Ruby 4.1.0. Which RubyGems and Bundler versions are tested and which
+are only supported is listed in the
+[README](https://github.com/gotoken/rubygems-pq-tls-policy/blob/main/README.md#supported-versions);
+see Limits for the rest.
 
 ## Usage
 
@@ -53,19 +56,17 @@ With a policy configured:
   even if Bundler recovered from the error. The failure is printed once at the
   end. A nonzero status that Bundler chose is kept.
 - A plain HTTP connection to a gem server, a connection whose certificate or
-  hostname verification is off, and a Bundler outside the tested range are
-  policy failures like any other under a required policy.
+  hostname verification is off, and a Bundler or RubyGems version that is
+  refused are policy failures like any other under a required policy.
 - A policy error is printed as one line, not in Bundler's issue template.
-- The supported Bundler range is 2.5.7 to 4.1.4 (`BundlerSupport` in
-  `lib/rubygems_pq_tls_policy/bundler_support.rb`). An older Bundler fetches
-  metadata with a different HTTP client, which is never patched. Under a
-  required policy a Bundler outside the range is refused when the lockfile,
-  `BUNDLER_VERSION` or the load path selects it, also right after Bundler
-  installed it. The version that is actually loaded is checked before its
-  command line starts. When only observing, it runs with a warning.
-- `RUBYGEMS_GEM_SERVER_TLS_ALLOW_UNTESTED_BUNDLER=VERSION` lets exactly that
-  newer version run under a required policy, with a warning. It is
-  unsupported and never admits an older Bundler.
+- Bundler is judged at launch, before any request: older than 2.5.7 is refused;
+  a prerelease or an unsupported minor is refused unless its exact version is
+  allowed; a newer patch of a supported minor, and an allowed version, must pass
+  a probe. A version that passes runs with a warning. It is still untested and
+  some requests may not be checked.
+- RubyGems 3.5 or newer is judged the same way at its first connection. See
+  [Supported versions](https://github.com/gotoken/rubygems-pq-tls-policy/blob/main/README.md#supported-versions)
+  for the list, the override variables and what the probe cannot see.
 - The binstub stops with a nonzero status if the gem or its launcher is
   missing. It does not fall back to another `bundle`.
 
@@ -113,9 +114,12 @@ With a policy configured:
 - A project's `.bundle/config` can name the CA file (`ssl_ca_cert`). Such a
   connection is verified against that CA and counts as authenticated; there
   is no warning. Switching verification off there is rejected.
-- RubyGems itself is not range-checked: a RubyGems newer than 4.1.4 runs
-  without a warning, also under `gem` commands. RubyGems older than 3.5 is
-  refused under a required policy. That case and Windows are untested.
+- A refused RubyGems also refuses `gem install` and `gem update` of this gem.
+  Install a newer `.gem` file from a trusted route with `gem install --local`;
+  see the README.
+- The probe costs one more Ruby process in each command that needs it.
+- RubyGems older than 3.5 is refused by `pq-bundle` and the binstub under a
+  required policy. That case and Windows are untested.
 
 ## Verifying
 

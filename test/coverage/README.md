@@ -88,8 +88,15 @@ Their servers are compliant in the only variant they run (listed as
 | `combined-policies` (both required; the noncompliant server fails both) | one error naming both checks, both trace lines, no request | not run |
 | `bundler-2.5.7`, `bundler-2.5.23`, `bundler-2.6.9`, `bundler-4.0.26`, `launcher-bundler-2.7`, `version-switch` (4.1.3) | as any other run | as any other run |
 | `old-bundler-2.5.6` | refused before any connection by `pq-bundle` and the binstub | not run: its downloads fail when the policy is loaded first |
-| `untested-bundler` (Bundler 4.1.3 renumbered 4.99.0) | refused before any connection | succeeds with one warning |
-| `untested-bundler-allowed` (the same, with the override) | as any other run, with one warning | succeeds with one warning |
+| `untested-bundler` (Bundler 4.1.3 renumbered 4.99.0), `prerelease-bundler` (4.1.99.rc1) | refused before any connection | succeeds with one warning |
+| `untested-bundler-allowed`, `prerelease-bundler-allowed` (the same, with the override) | as any other run, with one warning | succeeds with one warning |
+| `newer-patch-bundler` (4.1.99) | probed, then as any other run, with one warning | succeeds with one warning |
+| `newer-patch-bundler-outside` (4.1.98, metadata over `::Net::HTTP`) | `pq-bundle` and the binstub refuse it before any connection. The plugin alone is too late for its metadata. | not run |
+| `untested-rubygems-gem-fetch` (this RubyGems renumbered 4.99.0) | `gem list` and `gem install --local` work; `gem fetch` is refused before any connection | succeeds with one warning |
+| `newer-patch-rubygems-gem-fetch` (renumbered 4.1.99) | probed, then `gem fetch` is checked, with one warning | succeeds with one warning |
+
+The two RubyGems scenarios run under every entry, although `gem` does not go
+through `pq-bundle`.
 
 Bundler's `ssl_verify_mode` applies to its own metadata connections; gem
 downloads go through RubyGems and stay verified, so an observing run reports
