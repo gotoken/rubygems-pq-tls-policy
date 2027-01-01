@@ -1,0 +1,18 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Usage: script/version-evidence/summarize OUTDIR
+# One table row per configuration and run, from the recorded results.jsonl.
+require "json"
+
+puts "| image | run | pass | known gap | n/a | fail | failed scenarios (c compliant, n noncompliant) |"
+puts "|---|---|---|---|---|---|---|"
+Dir["#{ARGV.fetch(0)}/*/*/results.jsonl"].sort.each do |file|
+  tag, run = file.split("/")[-3, 2]
+  results = File.readlines(file).map { |line| JSON.parse(line) }
+  count = results.map { |r| r["status"] }.tally
+  failed = results.select { |r| r["status"] == "fail" }.group_by { |r| r["scenario"] }
+    .map { |name, list| "#{name} (#{list.map { |r| r['variant'][0] }.join(',')})" }
+  puts "| #{tag} | #{run.sub(/-(enforce|observe)$/, ' \1')} | " \
+    "#{['pass', 'known gap', 'n/a', 'fail'].map { |s| count.fetch(s, 0) }.join(' | ')} | #{failed.join(', ')} |"
+end
