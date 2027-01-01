@@ -1,0 +1,21 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Runs Bundler with the RubyGems PQ TLS policy in place from the start.
+#
+# The wrapper RubyGems generates for this file has already activated this gem
+# and its openssl dependency, which could conflict with what an application
+# locks. So this only starts a fresh Ruby on the launcher; nothing activated
+# here carries over.
+
+require "rbconfig"
+require_relative "../lib/rubygems_pq_tls_policy/launcher"
+
+launcher = Gem::PqTlsPolicy::Launcher::ENTRY
+abort "pq-bundle: #{launcher} is missing, so Bundler was not started." unless File.file?(launcher)
+
+unless Gem::PqTlsPolicy::Launcher.policy?(Gem::PqTlsPolicy.config)
+  Gem::PqTlsPolicy.say "[rubygems:tls] pq-bundle: no TLS policy is configured; running Bundler without one."
+end
+
+exec(RbConfig.ruby, launcher, *ARGV)

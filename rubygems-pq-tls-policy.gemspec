@@ -8,8 +8,8 @@ Gem::Specification.new do |spec|
   spec.authors = ["Kentaro Goto"]
   spec.email = ["gotoken@gmail.com"]
 
-  spec.summary = "RubyGems TLS key exchange policy plugin"
-  spec.description = "Checks negotiated TLS key exchange groups for RubyGems gem-server HTTPS connections."
+  spec.summary = "Post-quantum (PQ) TLS policy plugin for RubyGems"
+  spec.description = "Observes and enforces post-quantum (PQ) TLS policies for RubyGems HTTPS connections to gem servers, covering key exchange groups and certificate signature algorithms."
   spec.homepage = "https://github.com/gotoken/rubygems-pq-tls-policy"
   spec.license = "MIT"
   spec.required_ruby_version = ">= 2.7"
@@ -25,15 +25,17 @@ Gem::Specification.new do |spec|
 
   spec.files = Dir[
     "lib/**/*.rb",
+    "lib/rubygems_pq_tls_policy/launcher/bundle",
     "exe/*",
     "README.md",
     "CHANGELOG.md",
+    "docs/*.md",
     "LICENSE.txt",
     "SECURITY.md"
   ]
 
   spec.bindir = "exe"
-  spec.executables = ["rubygems-pq-tls-policy-diagnose"]
+  spec.executables = ["pq-bundle", "pq-bundle-binstub", "rubygems-pq-tls-policy-diagnose"]
   spec.require_paths = ["lib"]
 
   spec.add_dependency "openssl", "~> 4.0", ">= 4.0.0"
