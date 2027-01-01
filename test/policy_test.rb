@@ -90,6 +90,15 @@ class PolicyTest < Minitest::Test
     private :connect
   end
 
+  def test_a_missing_openssl_is_reported_as_an_unsupported_runtime
+    policy = Gem::PqTlsPolicy
+    policy.define_singleton_method(:require) { |name| raise ::LoadError, "cannot load such file -- #{name}" }
+    error = assert_raises(Gem::PqTlsPolicy::UnsupportedRuntime) { policy.validate_runtime! }
+    assert_match(/OpenSSL is unavailable/, error.message)
+  ensure
+    policy.singleton_class.send(:remove_method, :require)
+  end
+
   def test_allowed_group_passes
     with_env(
       "RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY" => "pq_required",

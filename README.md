@@ -135,7 +135,7 @@ Without `RUBYOPT`, the policy is only partly applied, or not applied at all, bec
 | `bundle install` with a custom `path` | **not checked, no warning** | **not checked, no warning** |
 | `bundle lock`, `bundle outdated` | **not checked, no warning** | none |
 
-A lockfile whose `BUNDLED WITH` is 2.5.6 or older makes Bundler switch to that version, which fetches metadata through the general `Net::HTTP` (2.5.0 to 2.5.6 do so on RubyGems 3.5.7 and newer). Those requests are not checked even with `RUBYOPT`, With the policy preloaded, the gem downloads of Bundler 2.5.0 to 2.5.6 also fail: a required policy refuses them, and observing ends in `Bad response OK 200`. Update the lockfile with `bundle update --bundler`.
+A lockfile whose `BUNDLED WITH` is 2.5.6 or older makes Bundler switch to that version, which fetches metadata through the general `Net::HTTP` (2.5.0 to 2.5.6 do so on RubyGems 3.5.7 and newer). Those requests are not checked even with `RUBYOPT`. With the policy preloaded, the gem downloads of Bundler 2.5.0 to 2.5.6 also fail: a required policy refuses them, and observing ends in `Bad response OK 200`. Update the lockfile with `bundle update --bundler`.
 
 A rejected connection makes Bundler exit with an error. The violation is printed as a Ruby error, not through Bundler's issue report template.
 

@@ -142,7 +142,7 @@ module Gem
       def validate_runtime!(config = self.config)
         begin
           require "openssl"
-        rescue LoadError => e
+        rescue ::LoadError => e # not Gem::LoadError
           raise UnsupportedRuntime, "OpenSSL is unavailable: #{e.message}"
         end
         require "rubygems/request"

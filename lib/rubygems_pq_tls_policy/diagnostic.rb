@@ -39,7 +39,7 @@ module Gem
           runtime_error(Config::CERT_SIGNATURE_POLICY_ENV => "pq_observe"))
 
         true
-      rescue LoadError => e
+      rescue ::LoadError => e # not Gem::LoadError
         io.puts "openssl=unavailable"
         io.puts "error=#{e.class}: #{e.message}"
         false
