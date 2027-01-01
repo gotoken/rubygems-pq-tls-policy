@@ -291,7 +291,7 @@ class UncheckedMetadataWarningTest < Minitest::Test
       module Bundler; VERSION = "2.4.22"; end
       require "rubygems/request"
       require "rubygems_pq_tls_policy"
-      #{'def (Gem::PqTlsPolicy).vendored_net_http; end' if old_rubygems}
+      #{'def (Gem::PqTlsPolicy).vendored_net_http; end; Gem.send(:remove_const, :VERSION); Gem::VERSION = "3.4.22"' if old_rubygems}
       #{before}
       2.times { Gem::PqTlsPolicy.before_connect!(Object.new) }
     RUBY
@@ -310,6 +310,16 @@ class UncheckedMetadataWarningTest < Minitest::Test
   def test_old_rubygems_is_not_refused_and_says_it_once
     assert_equal WARNING, connect(REQUIRED, old_rubygems: true)
     assert_equal WARNING, connect(OBSERVE, old_rubygems: true)
+  end
+
+  # Such a Bundler makes Gem::Net::HTTP the same class as ::Net::HTTP.
+  def test_required_refuses_a_bundler_that_replaced_the_checked_client
+    skip "this RubyGems is older than 3.5" if Gem.rubygems_version < Gem::Version.new("3.5")
+
+    output = connect(REQUIRED, before: "def (Gem::PqTlsPolicy).vendored_net_http; end")
+
+    assert_includes output, "Bundler 2.4.22 is incompatible with this policy"
+    refute_includes output, WARNING
   end
 
   def test_required_refuses_without_the_warning

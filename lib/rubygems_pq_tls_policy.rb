@@ -272,8 +272,9 @@ module Gem
         return unless defined?(::Bundler::VERSION)
 
         old = BundlerSupport.status(::Bundler::VERSION) == :too_old
-        refusing = config.required? && vendored_net_http
-        warn_uncovered_bundler! if !vendored_net_http || (old && !refusing)
+        # By version: Bundler 2.5.0 to 2.5.6 replace Gem::Net with ::Net.
+        refusing = config.required? && Gem::Version.new(Gem::VERSION) >= Gem::Version.new("3.5")
+        warn_uncovered_bundler! if (old || !vendored_net_http) && !(old && refusing)
         return if old && !refusing
 
         check_untested_bundler!(::Bundler::VERSION, config,
