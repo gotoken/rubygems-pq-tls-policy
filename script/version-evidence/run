@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Usage: script/version-evidence/run GEMDIR OUTDIR TAG...
+# For each evidence image TAG (see build), runs script/coverage-check for
+# pq-bundle and binstub, enforce and observe, in the repository at $PWD.
+# One lane per repository copy: coverage-check writes tmp/coverage/policy.gem.
+set -uo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+gems="$(cd "$1" && pwd)"
+out="$2"
+shift 2
+for tag in "$@"; do
+  for entry in pq-bundle binstub; do
+    for mode in enforce observe; do
+      dir="$out/$tag/$entry-$mode"
+      mkdir -p "$dir"
+      EVIDENCE_DIR="$dir" COVERAGE_IMAGE="version-evidence:$tag" BUNDLER_GEMS_DIR="$gems" \
+        PATH="$here/bin:$PATH" \
+        "$PWD/script/coverage-check" "$entry" "$mode" >"$dir/check.log" 2>&1
+      echo "$tag $entry $mode exit=$?"
+    done
+  done
+done

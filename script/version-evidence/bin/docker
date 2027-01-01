@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Stands in for docker while script/coverage-check runs for one configuration:
+# adds the evidence volume and keeps the scenarios' results and client logs.
+# EVIDENCE_DIR: where to write. Nothing here has network access.
+set -euo pipefail
+real="${DOCKER:-/usr/bin/docker}"
+[[ "$1" == run ]] || exec "$real" "$@"
+shift
+for arg in "$@"; do
+  if [[ "$arg" == test/coverage/launcher-run ]]; then
+    "$real" run -v "$EVIDENCE_DIR:/evidence" "$@" --work /evidence/work 2>"$EVIDENCE_DIR/stderr.log" |
+      tee "$EVIDENCE_DIR/results.jsonl"
+    exit
+  fi
+done
+exec "$real" run "$@"
