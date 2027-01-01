@@ -119,6 +119,9 @@ if $PROGRAM_NAME == __FILE__
     ENV.update("HOME" => dir, "GEMRC" => File::NULL, "BUNDLE_USER_HOME" => "#{dir}/bundle",
       "BUNDLE_GEMFILE" => "#{dir}/Gemfile", "BUNDLE_APP_CONFIG" => "#{dir}/.bundle")
     File.write("#{dir}/Gemfile", "")
-    Dir.chdir(dir) { puts JSON.generate(Gem::PqTlsPolicy::Probe.run(bundler_lib)) }
+    # What RubyGems or Bundler print while being probed goes to standard error.
+    report = $stdout.dup
+    $stdout.reopen($stderr)
+    Dir.chdir(dir) { report.puts JSON.generate(Gem::PqTlsPolicy::Probe.run(bundler_lib)) }
   end
 end
