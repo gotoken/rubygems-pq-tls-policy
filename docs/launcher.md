@@ -88,8 +88,8 @@ With a policy configured:
   not taken back. Only `Gem::Net::HTTP` is guarded; see the first limit.
 - When only observing, an `http://` source is used, with one warning per host.
 - With the policy in place before Bundler 2.5.0 to 2.5.6 on RubyGems 3.5.7 or
-  newer, gem downloads fail with `Bad response OK 200`, also when only
-  observing: that Bundler replaces `Gem::Net` after RubyGems set up its
+  newer, gem downloads fail. A required policy refuses them; when only
+  observing they fail with `Bad response OK 200`. That Bundler replaces `Gem::Net` after RubyGems set up its
   connections. Use Bundler 2.5.7 or newer.
 - A program started with `ruby` does not pass through either entry point, so
   `bundler/inline`, `require "bundler/setup"` with auto-install and its own
