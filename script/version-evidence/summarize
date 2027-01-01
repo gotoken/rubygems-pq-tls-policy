@@ -1,0 +1,39 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Usage: script/version-evidence/summarize OUTDIR
+# One table row per configuration and run, from the recorded results.jsonl,
+# then where preload and autoload differ from the committed matrix (4.1.4).
+require "json"
+
+puts "| image | run | pass | known gap | n/a | fail | failed scenarios (c compliant, n noncompliant) |"
+puts "|---|---|---|---|---|---|---|"
+Dir["#{ARGV.fetch(0)}/*/*/results.jsonl"].sort.each do |file|
+  tag, run = file.split("/")[-3, 2]
+  results = File.readlines(file).map { |line| JSON.parse(line) }
+  count = results.map { |r| r["status"] }.tally
+  failed = results.select { |r| r["status"] == "fail" }.group_by { |r| r["scenario"] }
+    .map { |name, list| "#{name} (#{list.map { |r| r['variant'][0] }.join(',')})" }
+  # Known failures of the plugin entries are compared with the matrix below.
+  failed = { "see below" => [] } if run.start_with?("preload", "autoload")
+  puts "| #{tag} | #{run.sub(/-(enforce|observe)$/, ' \1')} | " \
+    "#{['pass', 'known gap', 'n/a', 'fail'].map { |s| count.fetch(s, 0) }.join(' | ')} | #{failed.is_a?(Hash) ? failed.keys.first : failed.join(', ')} |"
+end
+
+matrix = JSON.parse(File.read(File.expand_path("../../test/coverage/results/matrix.json", __dir__)))
+outcome = lambda do |result, failed|
+  result ? [result["status"], *failed].join(" ") : "not run"
+end
+puts "\n## Preload and autoload against the 4.1.4 matrix, enforce\n\n"
+Dir["#{ARGV.fetch(0)}/*/{preload,autoload}-enforce/results.jsonl"].sort.each do |file|
+  tag, run = file.split("/")[-3, 2]
+  entry = run.sub(/-enforce$/, "")
+  now = File.readlines(file).map { |line| JSON.parse(line) }.to_h { |r| [r.values_at("scenario", "variant"), r] }
+  base = matrix.dig("runs", "enforce", entry).to_h { |r| [r.values_at("scenario", "variant"), r] }
+  different = (base.keys | now.keys).filter_map do |key|
+    old = outcome.call(base[key], base[key] && base[key]["failed_checks"])
+    new = outcome.call(now[key], now[key] && now[key]["checks"].reject { |_, ok| ok }.keys)
+    "- #{key.join(' ')}: #{old} -> #{new}" unless old == new
+  end
+  puts "#{tag} #{entry}: #{different.size} differ", *different, ""
+end

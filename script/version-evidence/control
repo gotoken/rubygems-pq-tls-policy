@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Usage: script/version-evidence/control GEMDIR OUTDIR TAG...
+# The scenarios that differed on some version, run with plain `bundle`: no
+# policy, no policy gem, no launcher. A failure here happens without this gem.
+set -uo pipefail
+gems="$(cd "$1" && pwd)"
+out="$2"
+shift 2
+scenarios="install-lockfile launcher-update-bundler old-bundler-on-load-path old-bundler-preloaded"
+for tag in "$@"; do
+  mkdir -p "$out/$tag"
+  COVERAGE_IMAGE="version-evidence:$tag" BUNDLER_GEMS_DIR="$gems" COVERAGE_RUN=test/coverage/launcher-run \
+    script/coverage-docker --policy none --variant noncompliant $scenarios >"$out/$tag/results.jsonl" 2>"$out/$tag/stderr.log"
+  echo "== $tag"
+  grep ' noncompliant ' "$out/$tag/stderr.log"
+done

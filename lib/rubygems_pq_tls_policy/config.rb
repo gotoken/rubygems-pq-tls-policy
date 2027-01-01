@@ -31,8 +31,17 @@ module Gem
           parse_cert_signature_algorithms(env[ALLOWED_CERT_SIGNATURE_ALGORITHMS_ENV])
       end
 
+      # A trace variable alone installs the hook too, to observe only.
       def enabled?
+        policy_configured? || trace? || cert_signature_trace?
+      end
+
+      def policy_configured?
         key_exchange_enabled? || cert_signature_enabled?
+      end
+
+      def trace_only?
+        enabled? && !policy_configured?
       end
 
       def key_exchange_enabled?
@@ -53,6 +62,11 @@ module Gem
 
       def cert_signature_pq_required?
         cert_signature_policy == "pq_required"
+      end
+
+      # True when a failed check rejects the connection.
+      def required?
+        pq_required? || cert_signature_pq_required?
       end
 
       def trace?
@@ -76,11 +90,18 @@ module Gem
             "Supported values are: default, off, disabled, pq_observe, pq_required."
         end
 
-        return true if VALID_CERT_SIGNATURE_SCOPES.include?(cert_signature_scope)
+        unless VALID_CERT_SIGNATURE_SCOPES.include?(cert_signature_scope)
+          raise InvalidConfiguration,
+            "Unsupported #{CERT_SIGNATURE_SCOPE_ENV}=#{cert_signature_scope.inspect}. " \
+            "Supported values are: leaf, chain_any, chain_all."
+        end
+        return true unless cert_signature_pq_required? && cert_signature_scope != "leaf"
 
         raise InvalidConfiguration,
-          "Unsupported #{CERT_SIGNATURE_SCOPE_ENV}=#{cert_signature_scope.inspect}. " \
-          "Supported values are: leaf, chain_any, chain_all."
+          "#{CERT_SIGNATURE_SCOPE_ENV}=#{cert_signature_scope} cannot be used with " \
+          "#{CERT_SIGNATURE_POLICY_ENV}=pq_required: Ruby exposes the certificates the peer sent, " \
+          "not the chain that was verified, so the peer could choose what is judged. " \
+          "Use the leaf scope, or pq_observe to report what the peer sent."
       end
 
       private

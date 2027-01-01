@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
+require "rbconfig"
 
 class PatchLoadTest < Minitest::Test
   include EnvHelper
@@ -19,6 +20,24 @@ class PatchLoadTest < Minitest::Test
     skip "OpenSSL unavailable on this runtime"
   end
 
+  # A subprocess, because removing HTTPSPool breaks RubyGems itself. With a
+  # vendored Gem::Net::HTTP the policy does not need the pool.
+  def test_diagnostic_runtime_line_agrees_with_key_exchange_policy
+    script = <<~RUBY
+      require "rubygems/request"
+      Gem::Request.send(:remove_const, :HTTPSPool) if defined?(Gem::Request::HTTPSPool)
+      require "rubygems_pq_tls_policy"
+      Gem::PqTlsPolicy::Diagnostic.report($stdout)
+    RUBY
+    lib = File.expand_path("../lib", __dir__)
+    output = IO.popen([RbConfig.ruby, "-I#{lib}", "-e", script], &:read)
+
+    assert $?.success?, output
+    policy = output[/^key_exchange_policy=(\w+)$/, 1]
+    refute_nil policy, output
+    assert_equal policy, output[/^pq_tls_policy_runtime=(\w+)$/, 1], output
+  end
+
   def test_enabled_policy_fails_early_on_unsupported_runtime
     require "openssl"
 
@@ -26,8 +45,9 @@ class PatchLoadTest < Minitest::Test
       "RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY" => "pq_required",
       "RUBYGEMS_GEM_SERVER_TLS_ALLOWED_GROUPS" => "X25519MLKEM768"
     ) do
-      skip "runtime supports PQ TLS policy" if Gem::PqTlsPolicy.openssl_runtime_version_at_least?(3, 5, 0) &&
-        OpenSSL::SSL::SSLSocket.method_defined?(:group)
+      # As in validate_runtime!, JRuby has no OpenSSL library version to check.
+      skip "runtime supports PQ TLS policy" if OpenSSL::SSL::SSLSocket.method_defined?(:group) &&
+        (RUBY_ENGINE == "jruby" || Gem::PqTlsPolicy.openssl_runtime_version_at_least?(3, 5, 0))
 
       error = assert_raises(Gem::PqTlsPolicy::UnsupportedRuntime) do
         Gem::PqTlsPolicy.install_if_enabled

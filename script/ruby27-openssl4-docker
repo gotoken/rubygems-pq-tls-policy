@@ -75,7 +75,7 @@ case "${1:-unit}" in
       Gem::PqTlsPolicy::Diagnostic.report(STDOUT)
       Gem::PqTlsPolicy.install_if_enabled
       abort "policy was not installed" unless Gem::PqTlsPolicy.installed?
-      abort "expected HTTPSPool patch" unless Gem::Request::HTTPSPool.ancestors.include?(Gem::PqTlsPolicy::RequestHTTPSPoolPatch)
+      abort "expected HTTPPool patch" unless Gem::Request::HTTPSPool.ancestors.include?(Gem::PqTlsPolicy::RequestHTTPPoolPatch)
 
       cert = Struct.new(:signature_algorithm).new("ML-DSA-44")
       config = Gem::PqTlsPolicy::Config.new(

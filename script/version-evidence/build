@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Usage: script/version-evidence/build GEMDIR
+# Builds the evidence images from ruby:4.1.0-trixie without network access.
+# GEMDIR holds bundler-X.gem and rubygems-update-X.gem for the versions below.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+ctx="$(mktemp -d)"
+cp "$here/install.rb" "$here/marker.rb" "$ctx/"
+mkdir "$ctx/gems"
+cp "$1"/*.gem "$ctx/gems/"
+
+image() { # TAG RUN-COMMAND
+  printf 'FROM ruby:4.1.0-trixie\nCOPY gems /gems\nCOPY install.rb marker.rb /evidence-setup/\nRUN unset GEM_HOME BUNDLE_APP_CONFIG && %s\n' "$2" |
+    docker build -q --network none -t "version-evidence:$1" -f - "$ctx"
+}
+
+for v in 2.5.23 2.6.9 2.7.2 4.0.26; do
+  image "bundler-$v" "ruby /evidence-setup/install.rb bundler $v"
+done
+for v in 3.5.23 3.6.9 3.7.2 4.0.26; do
+  image "rubygems-$v" "gem install --local --no-document /gems/rubygems-update-$v.gem && update_rubygems --no-document >/tmp/update.log && ruby /evidence-setup/install.rb rubygems"
+done
+# The stock pair, RubyGems and Bundler 4.1.4, with the marker only.
+image "stock-4.1.4" "ruby /evidence-setup/install.rb stock"
