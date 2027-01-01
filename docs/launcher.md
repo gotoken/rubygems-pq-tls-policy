@@ -64,6 +64,8 @@ With a policy configured:
   allowed; a newer patch of a supported minor, and an allowed version, must pass
   a probe. A version that passes runs with a warning. It is still untested and
   some requests may not be checked.
+- The variables that allow an untested version are read at launch. A Gemfile
+  cannot grant them.
 - RubyGems 3.5 or newer is judged the same way at its first connection. See
   [Supported versions](https://github.com/gotoken/rubygems-pq-tls-policy/blob/main/README.md#supported-versions)
   for the list, the override variables and what the probe cannot see.
@@ -117,7 +119,9 @@ With a policy configured:
 - A refused RubyGems also refuses `gem install` and `gem update` of this gem.
   Install a newer `.gem` file from a trusted route with `gem install --local`;
   see the README.
-- The probe costs one more Ruby process in each command that needs it.
+- The probe costs one more Ruby process in each command that needs it. It
+  needs a writable temporary directory; without one an untested version is
+  refused.
 - RubyGems older than 3.5 is refused by `pq-bundle` and the binstub under a
   required policy. That case and Windows are untested.
 

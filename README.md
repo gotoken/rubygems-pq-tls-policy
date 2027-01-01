@@ -152,7 +152,7 @@ The first rule that matches applies:
 
 | Version | Required policy | Observing or tracing only |
 |---|---|---|
-| Incompatible: Bundler older than 2.5.7 | Refused. Nothing admits it. | Warning |
+| Incompatible: Bundler older than 2.5.7 | Refused. Nothing admits it. The plugin on RubyGems older than 3.5 only warns; see below. | Warning |
 | Prerelease | Refused unless the exact version is allowed; then probed | Warning |
 | Supported minor, up to its tested patch | Runs | Silent |
 | Supported minor, newer patch | Probed. Runs with a warning, or is refused. | Warning |
@@ -160,12 +160,17 @@ The first rule that matches applies:
 
 To allow one untested version, set `RUBYGEMS_GEM_SERVER_TLS_ALLOW_UNTESTED_BUNDLER` or `RUBYGEMS_GEM_SERVER_TLS_ALLOW_UNTESTED_RUBYGEMS` to that exact version. It covers only "not tested". No setting makes a required policy accept a failed probe or an incompatible version.
 
-**The probe is not a test.** It runs in a separate process, without network, with the same Ruby, RubyGems and Bundler. It checks that a RubyGems fetch, a Bundler metadata request and a Bundler gem download reach the policy. A crash or a timeout counts as failed. A version that passes it is still untested: a request it does not make, or one made differently later, may not be checked.
+Set it in the environment of the command. It is read when the policy is loaded, so a Gemfile cannot grant it. A command started by `bundle exec` gets the environment the Gemfile left, as with the policy variables.
+
+**The probe is not a test.** It runs in a separate process, without network, with the same Ruby, RubyGems and Bundler. It checks that a RubyGems fetch, a Bundler metadata request and a Bundler gem download reach the policy. A crash or a timeout counts as failed. It needs a writable temporary directory, such as `TMPDIR` or `/tmp`. Without one, an untested version is refused. A version that passes it is still untested: a request it does not make, or one made differently later, may not be checked.
 
 When the version is judged:
 
-- `pq-bundle` and the binstub judge Bundler at launch, before any request.
-- The plugin alone judges Bundler at its first checked connection. Earlier requests of Bundler may already have gone unchecked. An older Bundler's metadata requests are never checked; the plugin refuses it at the first gem download.
+- `pq-bundle` and the binstub judge Bundler at launch, before any request. They refuse an old Bundler under a required policy.
+- The plugin alone judges Bundler at its first checked connection. Earlier requests of Bundler may already have gone unchecked.
+- An old Bundler's metadata requests are never checked. On RubyGems 3.5 or newer, a required policy makes the plugin refuse it at the first checked connection, such as a gem download.
+- When only observing, and on RubyGems older than 3.5, the plugin does not refuse an old Bundler. It warns once that Bundler metadata requests are not covered. On RubyGems older than 3.5 it warns this for any Bundler.
+- A command that makes no checked connection, such as `bundle lock` with an old Bundler, may finish without a refusal or a warning.
 - RubyGems is judged at its first connection. Commands without one, such as `gem list` or `gem install --local`, keep working.
 - RubyGems older than 3.5 is not judged. The plugin checks it through the older hook, and `pq-bundle` and the binstub refuse it.
 
