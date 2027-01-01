@@ -362,7 +362,7 @@ class BoundariesTest < Minitest::Test
   def test_tested_bundler_is_silent
     skip "Bundler is loaded" if defined?(::Bundler)
 
-    with_bundler(Gem::PqTlsPolicy::BundlerSupport::MAX_TESTED_VERSION.to_s) do
+    with_bundler("4.1.4") do
       error, err, = connect({ "KEY_EXCHANGE_POLICY" => "pq_required" })
 
       assert_nil error
