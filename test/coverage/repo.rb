@@ -27,7 +27,8 @@ module CoverageRepo
 
   # Built after the index, so no server offers them.
   def self.renumber_bundlers(gems, src)
-    original = Dir["#{gems}/bundler-4.1.*.gem"].max_by { |f| Gem::Version.new(f[/bundler-(.*)\.gem\z/, 1]) }
+    # Released ones only: a directory may hold patched copies (fool_probe.rb).
+    original = Dir["#{gems}/bundler-4.1.[0-4].gem"].max
     return unless original
 
     [NEWER_BUNDLER, PATCH_BUNDLER, PRE_BUNDLER].each { |version| renumber_bundler(original, version, gems, src) }
