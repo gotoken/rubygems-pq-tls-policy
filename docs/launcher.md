@@ -56,16 +56,20 @@ With a policy configured:
   hostname verification is off, and a Bundler outside the tested range are
   policy failures like any other under a required policy.
 - A policy error is printed as one line, not in Bundler's issue template.
-- The supported Bundler range is 2.5.7 to 4.1.4 (`BundlerSupport` in
-  `lib/rubygems_pq_tls_policy/bundler_support.rb`). An older Bundler fetches
-  metadata with a different HTTP client, which is never patched. Under a
-  required policy a Bundler outside the range is refused when the lockfile,
-  `BUNDLER_VERSION` or the load path selects it, also right after Bundler
-  installed it. The version that is actually loaded is checked before its
-  command line starts. When only observing, it runs with a warning.
-- `RUBYGEMS_GEM_SERVER_TLS_ALLOW_UNTESTED_BUNDLER=VERSION` lets exactly that
-  newer version run under a required policy, with a warning. It is
-  unsupported and never admits an older Bundler.
+- Versions are judged per minor release (`version_support.rb` in
+  `lib/rubygems_pq_tls_policy`): Bundler 2.5.7 to 4.1.4 and RubyGems 3.5 to
+  4.1.4. Under a required policy a newer patch release of a listed minor runs,
+  with a warning, only if a probe in a separate process sees its known request
+  paths reach the policy; a newer minor or major is refused. The probe does not
+  test the version: a request path it does not call, or one taken after the
+  first connection, goes unseen. When only observing, both run with a warning.
+- An older Bundler fetches metadata with a different HTTP client, which is
+  never patched, and is refused under a required policy. Bundler is judged at
+  launch and RubyGems at the first connection, so commands that make none work.
+- `RUBYGEMS_GEM_SERVER_TLS_ALLOW_UNTESTED_BUNDLER=VERSION` and
+  `..._ALLOW_UNTESTED_RUBYGEMS=VERSION` let exactly that newer version run
+  under a required policy, with a warning. It is unsupported and never admits
+  an older Bundler.
 - The binstub stops with a nonzero status if the gem or its launcher is
   missing. It does not fall back to another `bundle`.
 
@@ -113,9 +117,10 @@ With a policy configured:
 - A project's `.bundle/config` can name the CA file (`ssl_ca_cert`). Such a
   connection is verified against that CA and counts as authenticated; there
   is no warning. Switching verification off there is rejected.
-- RubyGems itself is not range-checked: a RubyGems newer than 4.1.4 runs
-  without a warning, also under `gem` commands. RubyGems older than 3.5 is
-  refused under a required policy. That case and Windows are untested.
+- RubyGems older than 3.5 is refused by `pq-bundle` and the binstub under a
+  required policy. That case and Windows are untested.
+- A refused RubyGems also refuses `gem install` and `gem update` of this gem.
+  Unset the policy variable for that command, or use the override.
 
 ## Verifying
 
