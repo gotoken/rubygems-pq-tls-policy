@@ -182,6 +182,18 @@ class RuntimeProbeTest < Minitest::Test
     end
   end
 
+  # RubyGems 3.5 has Gem::Random, which this code must not pick up.
+  def test_the_probe_runs_where_rubygems_has_its_own_random
+    script = 'module Gem; module Random; end; end; require "rubygems_pq_tls_policy"; ' \
+      'p Gem::PqTlsPolicy::RuntimeProbe.check(nil, script: ARGV[0])'
+    Dir.mktmpdir do |dir|
+      File.write("#{dir}/probe.rb", 'puts "rubygems\t#{Gem::VERSION}", "rubygems_fetch\treached"')
+      command = [RbConfig.ruby, "-I", File.expand_path("../lib", __dir__), "-e", script, "#{dir}/probe.rb"]
+
+      assert_equal "nil\n", IO.popen(command, err: %i[child out], &:read)
+    end
+  end
+
   def test_without_a_writable_temporary_directory_the_probe_fails
     script = 'require "rubygems_pq_tls_policy"; P = Gem::PqTlsPolicy::RuntimeProbe; ' \
       'def P.usable?(_path); false; end; puts P.check(nil)'

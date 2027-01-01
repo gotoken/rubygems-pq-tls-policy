@@ -92,7 +92,7 @@ module Gem
           base = [ENV["TMPDIR"], ENV["TMP"], ENV["TEMP"], "/tmp"].compact.find { |path| usable?(path) }
           return [nil, "no writable temporary directory"] unless base
 
-          dir = File.join(File.expand_path(base), "pq-tls-probe-#{Process.pid}-#{Random.rand(1 << 48)}")
+          dir = File.join(File.expand_path(base), "pq-tls-probe-#{Process.pid}-#{::Random.rand(1 << 48)}")
           Dir.mkdir(dir, 0o700)
           begin
             yield dir
