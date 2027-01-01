@@ -11,7 +11,11 @@ TMP="$ROOT/tmp/integration"
 CASE="${CERT_SIG_CASE:-classic-leaf-classic-chain}"
 POLICY="${CERT_SIG_POLICY:-pq_required}"
 SCOPE="${CERT_SIG_SCOPE:-leaf}"
+# pass, fail (rejected by the policy) or invalid (refused as a configuration).
 EXPECT="${CERT_SIG_EXPECT:-fail}"
+# full: the server sends leaf and intermediate. leaf-only: it omits the
+# intermediate, which the client then has in its own CA file.
+SEND="${CERT_SIG_SEND:-full}"
 LOG="$TMP/server-cert-signature-${CASE}-${POLICY}-${SCOPE}.log"
 
 cleanup() {
@@ -129,11 +133,15 @@ EOF
 
 start_server() {
   rm -f "$LOG"
+  local chain_args=()
+  if [[ "$SEND" == "full" ]]; then
+    chain_args=(--chain "$TMP/cert-signature/$CASE/intermediate.crt")
+  fi
   ruby test/integration/pq_tls/https_gem_server.rb \
     --dir "$TMP/repo" \
     --cert "$TMP/cert-signature/$CASE/leaf.crt" \
     --key "$TMP/cert-signature/$CASE/leaf.key" \
-    --chain "$TMP/cert-signature/$CASE/intermediate.crt" \
+    "${chain_args[@]}" \
     --port "$PORT" \
     --bind "$HOST" \
     --groups "X25519MLKEM768" \
@@ -149,42 +157,53 @@ start_server() {
   fi
 }
 
+# The signature on the leaf and on the intermediate certificate.
 case "$CASE" in
-  classic-leaf-classic-chain)
-    generate_leaf_signature="classic"
-    generate_intermediate_signature="classic"
-    expected_trace="cert_pq=false"
-    ;;
-  pq-leaf-classic-chain)
-    generate_leaf_signature="pq"
-    generate_intermediate_signature="classic"
-    expected_trace="cert_signature_algorithms=.*ML-DSA-44"
-    ;;
-  classic-leaf-pq-chain)
-    generate_leaf_signature="classic"
-    generate_intermediate_signature="pq"
-    expected_trace="cert_signature_algorithms=.*ML-DSA-44"
-    ;;
-  pq-leaf-pq-chain)
-    generate_leaf_signature="pq"
-    generate_intermediate_signature="pq"
-    expected_trace="cert_pq=true"
-    ;;
+  classic-leaf-classic-chain) leaf=classic; intermediate=classic ;;
+  pq-leaf-classic-chain) leaf=pq; intermediate=classic ;;
+  classic-leaf-pq-chain) leaf=classic; intermediate=pq ;;
+  pq-leaf-pq-chain) leaf=pq; intermediate=pq ;;
   *)
     echo "unknown CERT_SIG_CASE: $CASE" >&2
     exit 1
     ;;
 esac
+generate_leaf_signature="$leaf"
+generate_intermediate_signature="$intermediate"
+
+# What the trace must say. The chain scopes judge the certificates the peer
+# sent, so an omitted intermediate is not counted.
+sent="$leaf"
+if [[ "$SEND" == "full" ]]; then sent="$leaf $intermediate"; fi
+case "$SCOPE" in
+  leaf)
+    source_field="peer_cert"
+    [[ "$leaf" == "pq" ]] && verdict=true || verdict=false
+    ;;
+  chain_any)
+    source_field="peer_sent"
+    [[ "$sent" == *pq* ]] && verdict=true || verdict=false
+    ;;
+  chain_all)
+    source_field="peer_sent"
+    [[ "$sent" == *classic* ]] && verdict=false || verdict=true
+    ;;
+  *)
+    echo "unknown CERT_SIG_SCOPE: $SCOPE" >&2
+    exit 1
+    ;;
+esac
+expected_trace="cert_pq=${verdict} cert_signature_source=${source_field} authenticated=true"
 
 case "$EXPECT" in
-  pass|fail) ;;
+  pass|fail|invalid) ;;
   *)
-    echo "CERT_SIG_EXPECT must be pass or fail" >&2
+    echo "CERT_SIG_EXPECT must be pass, fail or invalid" >&2
     exit 1
     ;;
 esac
 
-echo "== certificate signature integration: case=$CASE policy=$POLICY scope=$SCOPE expect=$EXPECT"
+echo "== certificate signature integration: case=$CASE policy=$POLICY scope=$SCOPE send=$SEND expect=$EXPECT"
 ruby script/diagnose-tls
 require_integration_tls_support
 
@@ -195,15 +214,20 @@ ruby test/integration/pq_tls/build_fixture_gem.rb
 ruby test/integration/pq_tls/make_repo.rb
 generate_chain "$generate_leaf_signature" "$generate_intermediate_signature"
 
+# Before the policy is exported: the server is a Ruby process too.
+start_server
+
 export SSL_CERT_FILE="$TMP/cert-signature/$CASE/root.crt"
+if [[ "$SEND" != "full" ]]; then
+  cat "$TMP/cert-signature/$CASE/root.crt" "$TMP/cert-signature/$CASE/intermediate.crt" > "$TMP/cert-signature/$CASE/trusted.crt"
+  export SSL_CERT_FILE="$TMP/cert-signature/$CASE/trusted.crt"
+fi
 export RUBYGEMS_GEM_SERVER_TLS_KEY_EXCHANGE_POLICY="pq_required"
 export RUBYGEMS_GEM_SERVER_TLS_ALLOWED_GROUPS="X25519MLKEM768"
 export RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_POLICY="$POLICY"
 export RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_SCOPE="$SCOPE"
 export RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_TRACE="1"
 export RUBYOPT="-I$ROOT/lib -rrubygems_plugin ${RUBYOPT:-}"
-
-start_server
 
 mkdir -p "$TMP/cert-signature-work"
 cd "$TMP/cert-signature-work"
@@ -213,6 +237,22 @@ output="$(gem fetch pq_tls_fixture --clear-sources --source "$SOURCE_URL" 2>&1)"
 status=$?
 set -e
 printf "%s\n" "$output"
+
+if [[ "$EXPECT" == "invalid" ]]; then
+  if [[ "$status" -eq 0 ]]; then
+    echo "expected the configuration to be refused" >&2
+    exit 1
+  fi
+  expect_output_contains "$output" "cannot be used with RUBYGEMS_GEM_SERVER_TLS_CERT_SIGNATURE_POLICY=pq_required"
+  expect_output_contains "$output" "InvalidConfiguration"
+  if grep -q "GET " "$LOG"; then
+    echo "expected no request to the server" >&2
+    cat "$LOG" >&2
+    exit 1
+  fi
+  echo "== certificate signature integration complete"
+  exit 0
+fi
 
 expect_output_contains "$output" "cert_signature_scope=$SCOPE"
 expect_output_contains "$output" "$expected_trace"

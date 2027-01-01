@@ -2,14 +2,16 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-IMAGE="${RUBY_DOCKER_IMAGE:-ruby:4.0.5-trixie}"
-UNSUPPORTED_IMAGE="${UNSUPPORTED_RUBY_DOCKER_IMAGE:-ruby:4.0.5-bookworm}"
+IMAGE="${RUBY_DOCKER_IMAGE:-ruby:4.1.0-trixie}"
+UNSUPPORTED_IMAGE="${UNSUPPORTED_RUBY_DOCKER_IMAGE:-ruby:4.1.0-bookworm}"
 
 docker run --rm \
   -v "${ROOT}:/work" \
   -w /work \
+  -e PORT="${PORT:-8443}" \
+  -e REQUIRE_BUNDLER_METADATA="${REQUIRE_BUNDLER_METADATA:-1}" \
   "${IMAGE}" \
-  bash -lc "bundle install && script/integration"
+  bash -lc "bundle install && script/integration && script/classic-client-integration"
 
 echo "== unsupported installed RubyGems plugin auto-load: ${UNSUPPORTED_IMAGE}"
 set +e

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-IMAGE="${RUBY_DOCKER_IMAGE:-ruby:4.0.5-trixie}"
+IMAGE="${RUBY_DOCKER_IMAGE:-ruby:4.1.0-trixie}"
 MATRIX="${MATRIX:-single}"
 
 docker_run_case() {
@@ -10,15 +10,18 @@ docker_run_case() {
   local policy="$2"
   local scope="$3"
   local expect="$4"
+  local send="${5:-full}"
 
   echo "== docker certificate signature case: case=${cert_case} policy=${policy} scope=${scope} expect=${expect}"
   docker run --rm \
     -v "${ROOT}:/work" \
     -w /work \
+    -e PORT="${PORT:-8443}" \
     -e CERT_SIG_CASE="$cert_case" \
     -e CERT_SIG_POLICY="$policy" \
     -e CERT_SIG_SCOPE="$scope" \
     -e CERT_SIG_EXPECT="$expect" \
+    -e CERT_SIG_SEND="$send" \
     "${IMAGE}" \
     bash -lc "bundle install && script/cert-signature-integration"
 }
@@ -29,15 +32,24 @@ case "$MATRIX" in
       "${CERT_SIG_CASE:-classic-leaf-classic-chain}" \
       "${CERT_SIG_POLICY:-pq_required}" \
       "${CERT_SIG_SCOPE:-leaf}" \
-      "${CERT_SIG_EXPECT:-fail}"
+      "${CERT_SIG_EXPECT:-fail}" \
+      "${CERT_SIG_SEND:-full}"
     ;;
   gha)
     docker_run_case "classic-leaf-classic-chain" "pq_observe" "leaf" "pass"
     docker_run_case "classic-leaf-classic-chain" "pq_required" "leaf" "fail"
+    docker_run_case "classic-leaf-pq-chain" "pq_required" "leaf" "fail"
     docker_run_case "pq-leaf-classic-chain" "pq_required" "leaf" "pass"
-    docker_run_case "pq-leaf-classic-chain" "pq_required" "chain_all" "fail"
-    docker_run_case "classic-leaf-pq-chain" "pq_required" "chain_any" "pass"
-    docker_run_case "pq-leaf-pq-chain" "pq_required" "chain_all" "pass"
+    docker_run_case "pq-leaf-pq-chain" "pq_required" "leaf" "pass"
+    # Enforcing on what the peer sent is refused before any connection.
+    docker_run_case "pq-leaf-classic-chain" "pq_required" "chain_all" "invalid"
+    docker_run_case "classic-leaf-pq-chain" "pq_required" "chain_any" "invalid"
+    # Observing it works, and shows why it is not enforced: the verdict
+    # follows what the server chooses to send.
+    docker_run_case "pq-leaf-classic-chain" "pq_observe" "chain_all" "pass"
+    docker_run_case "pq-leaf-classic-chain" "pq_observe" "chain_all" "pass" "leaf-only"
+    docker_run_case "classic-leaf-pq-chain" "pq_observe" "chain_any" "pass"
+    docker_run_case "pq-leaf-pq-chain" "pq_observe" "chain_all" "pass"
     ;;
   *)
     echo "MATRIX must be single or gha" >&2

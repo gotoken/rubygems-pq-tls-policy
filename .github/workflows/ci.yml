@@ -47,6 +47,7 @@ jobs:
       matrix:
         ruby:
           - "4.0"
+          - "4.1"
 
     steps:
       - uses: actions/checkout@v5
@@ -55,4 +56,7 @@ jobs:
           ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
       - run: script/test
+        env:
+          # Both rows ship Gem::Net::HTTP, so its tests must not be skipped.
+          REQUIRE_VENDORED_NET_HTTP: "1"
       - run: gem build rubygems-pq-tls-policy.gemspec
