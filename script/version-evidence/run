@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Usage: script/version-evidence/run GEMDIR OUTDIR TAG...
 # For each evidence image TAG (see build), runs script/coverage-check for
-# pq-bundle and binstub, enforce and observe, in the repository at $PWD.
+# pq-bundle and binstub, enforce and observe, then the scenarios through the
+# preloaded and the autoloaded plugin, enforce, in the repository at $PWD.
+# The last two have known failures: compare them with summarize.
 # One lane per repository copy: coverage-check writes tmp/coverage/policy.gem.
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -18,5 +20,19 @@ for tag in "$@"; do
         "$PWD/script/coverage-check" "$entry" "$mode" >"$dir/check.log" 2>&1
       echo "$tag $entry $mode exit=$?"
     done
+  done
+  # As script/coverage-matrix runs them; coverage-check built the gem.
+  for entry in preload autoload; do
+    case $entry in
+      preload) args=(--preload /work/lib/rubygems_plugin.rb) ;;
+      autoload) args=(--policy-gem /work/tmp/coverage/policy.gem) ;;
+    esac
+    dir="$out/$tag/$entry-enforce"
+    mkdir -p "$dir"
+    EVIDENCE_DIR="$dir" COVERAGE_IMAGE="version-evidence:$tag" BUNDLER_GEMS_DIR="$gems" \
+      COVERAGE_RUN=test/coverage/launcher-run PATH="$here/bin:$PATH" \
+      "$PWD/script/coverage-docker" "${args[@]}" --policy enforce \
+      --skip auth-source-credentials,auth-401 >"$dir/check.log" 2>&1
+    echo "$tag $entry enforce exit=$?"
   done
 done
