@@ -40,7 +40,10 @@ module CoverageScenarios
     locked_to(c, "4.1.3")
   end
 
-  define("launcher-update-bundler", noncompliant: RUBYGEMS_ORG) do |c|
+  # Bundler 2.5 and 2.6 resolve `update --bundler` from the Gemfile's source
+  # and never ask rubygems.org, so there is no noncompliant connection to
+  # reject; what they do connect to is still checked.
+  define("launcher-update-bundler", noncompliant: RUBYGEMS_ORG, unreached_before: "2.7") do |c|
     c.install_local("pqfix_base-1.0.0")
     c.gemfile('"pqfix_base"')
     c.lockfile({ "pqfix_base" => "1.0.0" })
@@ -95,7 +98,10 @@ module CoverageScenarios
     c.bundle("lock")
   end
 
-  define("old-bundler-preloaded", noncompliant: HOSTS.keys, old_bundler_gap: OLD_BUNDLER_GAP) do |c|
+  # Two Bundlers in one process: plain `bundle` fails too unless the newer one
+  # is a default gem.
+  define("old-bundler-preloaded", noncompliant: HOSTS.keys, old_bundler_gap: OLD_BUNDLER_GAP,
+    matches_plain: true) do |c|
     c.install_local("bundler-2.4.22")
     c.env["RUBYOPT"] = "-I#{c.env['GEM_HOME']}/gems/bundler-2.4.22/lib -rbundler"
     c.gemfile('"pqfix_base"')

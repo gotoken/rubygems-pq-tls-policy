@@ -65,6 +65,16 @@ certificate, the noncompliant one an EC certificate.
 - `old-bundler-*`: either covered as above, or refused with a message and no
   unreported handshake.
 
+Two expectations depend on the image's Bundler:
+
+- `old-bundler-preloaded` first runs plain `bundle` with no policy. Where that
+  fails (two Bundlers in one process, unless the newer one is a default gem), a
+  run that does not enforce must fail with the same exit status, error and
+  number of handshakes.
+- `launcher-update-bundler` with Bundler older than 2.7, which never contacts
+  rubygems.org for `update --bundler`: the noncompliant run must succeed
+  without a connection to it.
+
 ## Boundary scenarios
 
 Their servers are compliant in the only variant they run (listed as

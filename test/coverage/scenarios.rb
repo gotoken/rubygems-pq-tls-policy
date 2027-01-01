@@ -64,10 +64,13 @@ module CoverageScenarios
   # the CA. enforce_only: runs only with a required policy. combined: both
   # policies are required, and the noncompliant server fails both. refused: a
   # required policy must stop the command before any connection. warning: a
-  # line a policy must print once, by :enforce and :observe.
+  # line a policy must print once, by :enforce and :observe. matches_plain:
+  # plain `bundle` with no policy runs first; where that fails, a run that does
+  # not enforce must fail the same way. unreached_before: a Bundler older than
+  # this never contacts the noncompliant hosts, so that run succeeds.
   Scenario = Struct.new(:name, :variants, :listeners, :noncompliant, :succeeded, :cert, :offline, :reuse,
     :unrelated, :secret, :via, :old_bundler_gap, :plain, :unauthenticated, :combined, :refused, :warning,
-    :enforce_only, :trusted_by_project,
+    :enforce_only, :trusted_by_project, :matches_plain, :unreached_before,
     :run, keyword_init: true)
   EXIT_ZERO = ->(statuses, _output) { statuses.all?(&:zero?) }
   # `bundle outdated` exits 1 when it finds something.
@@ -81,7 +84,15 @@ module CoverageScenarios
 
   class << self
     attr_reader :scenarios
+
+    # What `bundle` runs in the client: the newest Bundler of this image.
+    def bundler_version
+      @bundler_version ||= Gem::Specification.find_all_by_name("bundler").map(&:version).max
+    end
   end
+
+  # As in repo.rb. Bundler 2.5 rejects a lockfile that leaves them out.
+  LOCKED_DEPENDENCIES = { "pqfix_app" => ["pqfix_base (~> 1.0)"] }.freeze
 
   # One run of one scenario: its directory, environment and command results.
   class Context
@@ -106,7 +117,9 @@ module CoverageScenarios
     end
 
     def lockfile(specs, dependencies: specs.keys, bundled_with: nil, source: SOURCE)
-      listed = specs.map { |name, version| "    #{name} (#{version})\n" }.join
+      listed = specs.map do |name, version|
+        "    #{name} (#{version})\n" + LOCKED_DEPENDENCIES.fetch(name, []).map { |d| "      #{d}\n" }.join
+      end.join
       File.write("#{app}/Gemfile.lock",
         "GEM\n  remote: #{source}/\n  specs:\n#{listed}\nPLATFORMS\n  ruby\n  x86_64-linux\n\n" \
         "DEPENDENCIES\n#{dependencies.map { |d| "  #{d}\n" }.join}" +
@@ -384,10 +397,19 @@ module CoverageScenarios
   end
 
   def self.run_one(scenario, variant, dir, repo, certs, options)
-    FileUtils.rm_rf(dir)
-    FileUtils.mkdir_p(dir)
     started = Time.now
     noncompliant = variant == "noncompliant" ? scenario.noncompliant : []
+    plain = plain_run(scenario, noncompliant, "#{dir}-plain", repo, certs, options) if scenario.matches_plain
+    context, log = execute(scenario, noncompliant, dir, repo, certs, options)
+    judge(scenario, variant, noncompliant, context, log, options, plain).merge("seconds" => (Time.now - started).round(1))
+  rescue StandardError => e
+    { "scenario" => scenario.name, "variant" => variant, "pass" => false, "status" => "fail",
+      "error" => "#{e.class}: #{e.message}" }
+  end
+
+  def self.execute(scenario, noncompliant, dir, repo, certs, options)
+    FileUtils.rm_rf(dir)
+    FileUtils.mkdir_p(dir)
     log = "#{dir}/server.jsonl"
     server = start_server(dir, log, repo, certs, scenario, noncompliant)
     context = Context.new(dir, repo, client_env(dir, certs, scenario, options), options)
@@ -396,12 +418,23 @@ module CoverageScenarios
     scenario.run.call(context)
     stop(server)
     server = nil
-    judge(scenario, variant, noncompliant, context, log, options).merge("seconds" => (Time.now - started).round(1))
-  rescue StandardError => e
-    { "scenario" => scenario.name, "variant" => variant, "pass" => false, "status" => "fail",
-      "error" => "#{e.class}: #{e.message}" }
+    [context, log]
   ensure
     stop(server) if server
+  end
+
+  # The same commands as stock: `bundle`, no policy, no policy gem.
+  def self.plain_run(scenario, noncompliant, dir, repo, certs, options)
+    stock = options.merge(entry: "bundle", policy: "none", policy_gem: nil, preload: nil)
+    context, log = execute(scenario, noncompliant, dir, repo, certs, stock)
+    { statuses: context.statuses, error: first_error(context),
+      handshakes: File.read(log).scan('"event":"handshake"').size }
+  end
+
+  # The first uncaught error a client printed, without the run's own directory.
+  def self.first_error(context)
+    line = File.binread(context.output).scrub.lines.find { |l| l.match?(/\([A-Z][\w:]*(Error|Exception)\)$/) }
+    line&.chomp&.gsub(context.dir, "RUN")
   end
 
   def self.start_server(dir, log, repo, certs, scenario, noncompliant)
@@ -465,7 +498,7 @@ module CoverageScenarios
     raise "policy gem install failed: #{File.read("#{context.dir}/policy-gem.log")}" unless ok
   end
 
-  def self.judge(scenario, variant, noncompliant, context, log, options)
+  def self.judge(scenario, variant, noncompliant, context, log, options, plain = nil)
     output = File.binread(context.output).force_encoding("UTF-8").scrub
     server_log = File.read(log)
     mode = options[:policy]
@@ -486,7 +519,17 @@ module CoverageScenarios
 
     # Only observing never stops an older Bundler.
     observing = %w[observe trace-cert].include?(mode)
-    if scenario.refused && enforce
+    unreached = scenario.unreached_before && bundler_version < Gem::Version.new(scenario.unreached_before)
+    if unreached
+      checks["noncompliant_not_contacted"] = noncompliant.none? { |name| server_log.include?("\"listener\":\"#{name}\"") }
+    end
+    as_plain = plain && !enforce && !plain[:statuses].all?(&:zero?)
+    if as_plain
+      outcome = "failed as plain bundle does"
+      checks["same_exit_as_plain"] = context.statuses == plain[:statuses]
+      checks["same_error_as_plain"] = !plain[:error].nil? && first_error(context) == plain[:error]
+      checks["same_handshakes_as_plain"] = comparison["handshakes"] == plain[:handshakes]
+    elsif scenario.refused && enforce
       outcome = succeeded ? "succeeded" : "refused"
       checks["refused"] = !succeeded && output.match?(REFUSAL)
       checks["no_connection"] = !server_log.include?('"accept"')
@@ -495,7 +538,7 @@ module CoverageScenarios
       outcome = succeeded ? "covered" : "refused"
       checks["refusal_message"] = output.match?(REFUSAL) unless succeeded
       checks["failed_as_expected"] = !succeeded if variant == "noncompliant" && enforce
-    elsif variant == "noncompliant" && enforce
+    elsif variant == "noncompliant" && enforce && !unreached
       outcome = succeeded ? "succeeded" : "rejected"
       checks["failed_as_expected"] = !succeeded
       checks["violation_message"] = output.match?(VIOLATION)
@@ -507,7 +550,7 @@ module CoverageScenarios
     checks["declared_command"] = context.commands.uniq == [scenario.via]
     traits_checks(scenario, variant, server_log, output, context, comparison, checks)
     boundary_checks(scenario, variant, enforce, mode, server_log, output, comparison, checks)
-    if !scenario.offline && !scenario.plain && comparison["handshakes"].zero? && comparison["failed_handshakes"].zero? && outcome != "refused"
+    if !scenario.offline && !scenario.plain && !as_plain && comparison["handshakes"].zero? && comparison["failed_handshakes"].zero? && outcome != "refused"
       checks["server_contacted"] = false
     end
     pass = checks.values.all?
@@ -524,6 +567,7 @@ module CoverageScenarios
     end
     result = { "scenario" => scenario.name, "variant" => variant, "policy" => mode, "status" => status, "pass" => pass,
       "outcome" => outcome, "exit_statuses" => context.statuses, "checks" => checks, "compare" => comparison }
+    result["plain"] = plain.transform_keys(&:to_s) if plain
     if options[:timeline]
       result["timeline"] = CoverageTimeline.build(context.started, "#{context.dir}/probe.log", log,
         context.report_times)
