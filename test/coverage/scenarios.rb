@@ -641,7 +641,7 @@ module CoverageScenarios
       end
     end
     if scenario.combined && variant == "noncompliant"
-      checks["both_checks_named"] = output.match?(/failed 2 checks: \(1\) .*key exchange policy violation.* \(2\) .*certificate signature policy violation/)
+      checks["both_checks_named"] = output.match?(/failed 2 checks: \[1\] .*key exchange policy violation.* \[2\] .*certificate signature policy violation/)
       checks["both_traces"] = output.match?(/group="X25519" authenticated=true/i) && output.include?("cert_pq=false")
     end
     if scenario.trusted_by_project && reporting && variant == "compliant"
